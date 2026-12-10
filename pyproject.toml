@@ -1,6 +1,6 @@
 [project]
 name = "pf-printlibrary"
-version = "0.1.1"
+version = "0.1.2"
 description = "Print Library (PL): find and organize 3MF/STL model files across the NAS and PCs"
 license = "MIT"
 readme = "README.md"

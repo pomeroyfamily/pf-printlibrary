@@ -110,18 +110,48 @@ function fileRow(f) {
       f.copies > 1 ? el("span", { class: "copies", title: "Exact copies of this file exist elsewhere", text: `×${f.copies} copies` }) : null),
     acts);
 }
+function folderText(g) { return g.pc_folder ? myPath(g.pc_folder) : (g.folder || "/"); }
+function cover(g, cls) {
+  const box = el("div", { class: cls });
+  if (g.thumb) box.append(el("img", { src: `/api/thumbs/${g.thumb}`, alt: "", loading: "lazy" }));
+  else box.append(el("span", { text: "No picture" }));
+  return box;
+}
+function fileCount(g) {
+  const by = {};
+  for (const f of g.files) by[f.ext] = (by[f.ext] || 0) + 1;
+  return Object.entries(by).map(([e, n]) => `${n} ${e.toUpperCase()}`).join(" · ");
+}
 function card(g) {
-  const thumb = el("div", { class: "thumb" });
-  if (g.thumb) thumb.append(el("img", { src: `/api/thumbs/${g.thumb}`, alt: "", loading: "lazy" }));
-  else thumb.textContent = "No picture";
-  const where = el("p", { class: "where", title: "Search this folder", text: g.pc_folder ? myPath(g.pc_folder) : (g.folder || "/"),
-    onclick: () => { $("q").value = g.folder.split("/").pop() || ""; runSearch(); } });
   const kind = g.files.some((f) => f.ext === "3mf") ? "3mf" : "other";
-  return el("article", { class: "card", "data-kind": kind },
-    el("div", { class: "card-head" }, thumb,
-      el("div", { class: "card-name" }, el("h3", { text: g.title }), where,
-        g.families.length ? el("div", { class: "chips" }, g.families.map((f) => famBadge(f))) : null)),
-    el("ul", { class: "files" }, g.files.map(fileRow)));
+  const c = el("article", { class: "card", "data-kind": kind, tabindex: "0", role: "button", "aria-label": `${g.title}: show files`,
+    onclick: () => showModel(g),
+    onkeydown: (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); showModel(g); } } },
+    cover(g, "cover"),
+    el("div", { class: "card-name" },
+      el("h3", { text: g.title }),
+      el("p", { class: "where", title: folderText(g), text: folderText(g) }),
+      g.families.length ? el("div", { class: "chips" }, g.families.map((f) => famBadge(f))) : null,
+      el("p", { class: "count", text: fileCount(g) })));
+  return c;
+}
+
+// ---------- model sheet (the files of one model) ----------
+function showModel(g) {
+  $("modelTitle").textContent = g.title;
+  const where = el("p", { class: "where", text: folderText(g) });
+  const searchFolder = el("button", { type: "button", class: "btn sm ghost", text: "Search this folder",
+    onclick: () => { $("modelDlg").close(); $("q").value = g.folder.split("/").pop() || ""; runSearch(); } });
+  $("modelBody").replaceChildren(
+    cover(g, "cover big"),
+    el("div", { class: "sec" },
+      where,
+      g.families.length ? el("div", { class: "chips" }, g.families.map((f) => famBadge(f))) : null,
+      el("div", { class: "row-actions" }, searchFolder)),
+    el("section", { class: "sec" },
+      el("h3", { text: `${g.files.length} file${g.files.length > 1 ? "s" : ""}` }),
+      el("ul", { class: "files" }, g.files.map(fileRow))));
+  $("modelDlg").showModal();
 }
 function render(groups, summary) {
   const box = $("results");
