@@ -1,0 +1,90 @@
+# Print Library (PL)
+
+Find any 3MF or STL you own, wherever it ended up. Print Library catalogs the model files on your NAS, groups the
+per-printer versions of each model together, and opens them in the right slicer with one click.
+
+Sibling of [PF PrintFloor](https://github.com/pomeroyfamily/pf-printfloor) and Print Queue.
+
+## What it does (v0.1)
+
+- **Search that finds things.** Any part of a name works: `coon` finds `something_something_raccoon.3mf`. Typos
+  are caught (`racoon` → raccoon). Searching `dice tower` shows dice towers only, not display towers; `tower`
+  shows both.
+- **One card per model.** `Border_Collie_Bambu.3mf`, `Border_Collie_CC.3mf` and `Border_Collie_U1.3mf` show up
+  as one model with a Bambu, an Elegoo and a Snapmaker version, with the plate picture from the file.
+- **The printer comes from inside the 3MF**, not the file name (the slicer name recorded in a 3MF isn't reliable;
+  converted files keep the original's). Files with no printer inside fall back to the name (`_u1`, `_cc`, ...).
+- **Exact copies** are spotted by content (`dragon (1).3mf` = `dragon.3mf` → "×2 copies"). Nothing is deleted.
+- **Edited files show what's different:** plates, colours, print settings, and the file they were built from
+  (when the slicer recorded it).
+- **Open in slicer / Show in folder** from the browser on your Windows PCs (with the small helper below).
+  Phones get Copy path and Download.
+- **Never changes your files.** Model folders are mounted read-only. Files that disappear are marked missing;
+  a share that's offline is left alone.
+
+Coming next: AI descriptions of every model picture (so "dice tower" finds `DT_v3_final.3mf`), matching STLs to
+the 3MFs they belong to by their shape, and an organize mode.
+
+## Install on TrueNAS
+
+1. **Apps → Discover Apps → ⋮ → Install via YAML.** Name it `pf-printlibrary` and paste
+   [`docker-compose.yml`](docker-compose.yml).
+2. Check the model folder line. It must be the dataset behind your `Y:` drive, mounted read-only:
+   ```yaml
+   - /mnt/bulkpool/media:/models:ro
+   ```
+   and `PL_PATHS: 'Y:\=/models'` says "what the PCs call `Y:\` is `/models` in here". Several drives:
+   `'Y:\=/models;Z:\=/media'` (add a matching volume line for each).
+3. Save. Open `http://<NAS IP>:8770`.
+4. Press **⚙**, pick the folders to scan (e.g. `Y:\3DPrint\Patreon`), **Save**, **Scan now**.
+
+Update: Apps → pf-printlibrary → Update (or `docker compose pull && docker compose up -d`). The catalog lives in the
+`printlibrary-data` volume and survives updates.
+
+The container runs as user 568 (TrueNAS `apps`); it only needs read access to the model dataset.
+
+## The Windows helper (Open / Show in folder)
+
+A web page can't start programs, so each Windows PC gets a tiny helper:
+
+1. In Print Library: ⚙ → *This device* → **download the helper installer**.
+2. Right-click `Install-PrintLibraryHelper.ps1` → **Run with PowerShell**. No admin needed. It lists the slicers it
+   found.
+3. Back in ⚙: tick **The Print Library helper is installed on this PC**, and make sure the names under **Slicers**
+   match what the installer listed (e.g. `Bambu Studio`, `ElegooSlicer`, `Snapmaker Orca`).
+4. The first click on **Open** asks to allow `printlibrary` links; tick *Always allow*.
+
+What the helper will do, and nothing else: open `.3mf .stl .obj .step .stp` files that are inside the drives
+Print Library knows about (`PL_PATHS`), with a slicer from its own list, or open Explorer at a file. Its slicer list
+is `%LOCALAPPDATA%\PrintLibrary\config.json` (name + exe); run the installer again after installing a new slicer.
+Log: `%LOCALAPPDATA%\PrintLibrary\helper.log`. Remove: run the installer with `-Uninstall`.
+
+A PC that maps the NAS under a different letter: ⚙ → *My drive is* `X:\`.
+
+## Settings (compose file)
+
+| Variable | Default | |
+|---|---|---|
+| `PL_PATHS` | — | `PC path=server path` pairs, `;`-separated. Required for paths and the helper. |
+| `PL_PORT` | `8770` | Port inside the container. |
+| `PL_ALLOWED_HOSTS` | — | Extra host names allowed (e.g. a Cloudflare Tunnel name). IPs, single names, `*.local`, `*.lan`, `*.ts.net` always work. |
+| `PL_SCAN_WORKERS` | `2` | Files read in parallel during a scan. |
+| `PL_DATA` | `/data` | Where the catalog lives. |
+
+Scan folders, rescan interval, slicer names and file types are set in the page (⚙).
+
+## Security
+
+No login: keep it on your home network or Tailscale. Other websites can't use it (host check, cross-site writes
+refused, strict content security policy). It reads model folders and nothing else.
+
+## Development
+
+```sh
+pip install -r requirements-dev.txt
+python -m pytest -q
+PL_DATA=./data PL_PATHS='Y:\=/path/to/models' python -m app     # http://localhost:8770
+```
+
+Releases: publish a GitHub release `vX.Y.Z` → tests, container smoke test, then
+`ghcr.io/pomeroyfamily/pf-printlibrary:X.Y.Z` and `:latest`.

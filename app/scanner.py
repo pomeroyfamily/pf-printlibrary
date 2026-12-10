@@ -1,0 +1,294 @@
+"""Walk the scan folders, catalog every model file, and keep the catalog in step with the disk.
+
+- Unchanged files (same size + modified time) are skipped, so rescans are quick.
+- Nothing on disk is ever changed: the scanner only reads.
+- A file that disappears is marked 'missing', never deleted from the catalog, so its history is kept.
+- If a whole scan folder can't be reached (share offline), nothing under it is marked missing.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import logging
+import os
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
+from pathlib import Path
+
+from . import names
+from .db import Database
+from .threemf import make_thumb, read_3mf
+
+log = logging.getLogger("printlibrary.scanner")
+
+CHUNK = 1024 * 1024
+SKIP_DIRS = {"#recycle", "@eadir", ".recycle", "$recycle.bin", ".zfs", ".snapshot", "system volume information"}
+
+
+def file_hash(path: str) -> str:
+    h = hashlib.blake2b(digest_size=20)
+    with open(path, "rb") as f:
+        while chunk := f.read(CHUNK):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+@dataclass
+class Found:
+    path: str
+    root: str
+    size: int
+    mtime: float
+
+
+@dataclass
+class Processed:
+    found: Found
+    hash: str | None = None
+    meta: dict | None = None
+    thumb: str | None = None
+    error: str | None = None
+
+
+class Scanner:
+    def __init__(self, db: Database, thumbs_dir: Path, workers: int = 2):
+        self.db = db
+        self.thumbs_dir = thumbs_dir
+        self.thumbs_dir.mkdir(parents=True, exist_ok=True)
+        self.workers = workers
+        self._lock = threading.Lock()
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+        self.progress: dict = {"running": False}
+
+    # -- control ------------------------------------------------------------------------------------------
+    def start(self) -> bool:
+        with self._lock:
+            if self._thread and self._thread.is_alive():
+                return False
+            self._stop.clear()
+            self._thread = threading.Thread(target=self._run_safe, name="scanner", daemon=True)
+            self._thread.start()
+            return True
+
+    def stop(self) -> None:
+        self._stop.set()
+
+    def is_running(self) -> bool:
+        return bool(self._thread and self._thread.is_alive())
+
+    def wait(self, timeout: float | None = None) -> None:
+        if self._thread:
+            self._thread.join(timeout)
+
+    # -- the scan -----------------------------------------------------------------------------------------
+    def _run_safe(self) -> None:
+        scan_id = self.db.execute("INSERT INTO scans(started, status) VALUES(?, 'running')", (time.time(),)).lastrowid
+        self.progress = {"running": True, "scan_id": scan_id, "seen": 0, "added": 0, "changed": 0,
+                         "missing": 0, "errors": 0, "current": None, "offline_roots": []}
+        status, message = "done", None
+        try:
+            self._run()
+            if self._stop.is_set():
+                status = "stopped"
+        except Exception as e:  # keep the app alive; record why
+            log.exception("scan failed")
+            status, message = "failed", str(e)
+        p = self.progress
+        if p.get("offline_roots"):
+            message = (message + "; " if message else "") + "not reachable: " + ", ".join(p["offline_roots"])
+        self.db.execute("UPDATE scans SET finished=?, status=?, seen=?, added=?, changed=?, missing=?, errors=?, "
+                        "message=? WHERE id=?",
+                        (time.time(), status, p["seen"], p["added"], p["changed"], p["missing"], p["errors"],
+                         message, scan_id))
+        self.progress = {**p, "running": False, "status": status, "current": None}
+
+    def _run(self) -> None:
+        settings = self.db.get_settings()
+        exts = {e.lower().lstrip(".") for e in settings["extensions"]}
+        roots = [r.rstrip("/") or "/" for r in settings["scan_roots"]]
+        started = time.time()
+
+        for root in roots:
+            if self._stop.is_set():
+                return
+            if not os.path.isdir(root):
+                log.warning("scan folder not reachable: %s", root)
+                self.progress["offline_roots"].append(root)
+                continue
+            self._scan_root(root, exts, started)
+            if self._stop.is_set():
+                return
+            # everything under this root not seen in this pass is gone
+            cur = self.db.execute("UPDATE files SET status='missing' WHERE root=? AND last_seen < ? AND status != 'missing'",
+                                  (root, started))
+            self.progress["missing"] += cur.rowcount
+
+    def _walk(self, root: str, exts: set[str]):
+        stack = [root]
+        while stack and not self._stop.is_set():
+            d = stack.pop()
+            try:
+                with os.scandir(d) as it:
+                    for e in it:
+                        try:
+                            if e.is_dir(follow_symlinks=False):
+                                if e.name.lower() not in SKIP_DIRS and not e.name.startswith("."):
+                                    stack.append(e.path)
+                            elif e.is_file(follow_symlinks=False):
+                                ext = e.name.rsplit(".", 1)[-1].lower() if "." in e.name else ""
+                                if ext in exts:
+                                    st = e.stat()
+                                    yield Found(e.path, root, st.st_size, st.st_mtime)
+                        except OSError as err:
+                            log.warning("skipping %s: %s", e.path, err)
+            except OSError as err:
+                log.warning("cannot read folder %s: %s", d, err)
+
+    def _scan_root(self, root: str, exts: set[str], started: float) -> None:
+        known = {r["path"]: (r["size"], r["mtime"], r["status"])
+                 for r in self.db.query("SELECT path, size, mtime, status FROM files WHERE root=?", (root,))}
+        touch: list[str] = []
+        todo: list[Found] = []
+
+        for f in self._walk(root, exts):
+            self.progress["seen"] += 1
+            k = known.get(f.path)
+            if k and k[0] == f.size and abs(k[1] - f.mtime) < 0.001 and k[2] == "ok":
+                touch.append(f.path)
+                if len(touch) >= 500:
+                    self._touch(touch, started)
+                    touch = []
+            else:
+                todo.append(f)
+        self._touch(touch, started)
+
+        with ThreadPoolExecutor(max_workers=self.workers) as pool:
+            for res in pool.map(self._process, todo):
+                if self._stop.is_set():
+                    break
+                self._save(res, is_new=res.found.path not in known)
+
+    def _touch(self, paths: list[str], when: float) -> None:
+        if not paths:
+            return
+        with self.db.transaction():
+            self.db.conn.executemany("UPDATE files SET last_seen=? WHERE path=?", [(when, p) for p in paths])
+
+    def _process(self, f: Found) -> Processed:
+        if self._stop.is_set():
+            return Processed(f, error="stopped")
+        self.progress["current"] = f.path
+        res = Processed(f)
+        try:
+            res.hash = file_hash(f.path)
+            ext = f.path.rsplit(".", 1)[-1].lower()
+            if ext == "3mf":
+                info = read_3mf(f.path)
+                res.meta = {
+                    "printer_model": info.printer_model, "application": info.application,
+                    "designer": info.designer, "designer_id": info.designer_id, "title": info.title,
+                    "plates": info.plates, "colors": info.colors, "source_files": info.source_files,
+                    "process": info.process,
+                }
+                if info.thumbnail:
+                    res.thumb = self._store_thumb(info.thumbnail)
+        except Exception as e:  # a broken file must not stop the scan
+            res.error = f"{type(e).__name__}: {e}"
+        return res
+
+    def _store_thumb(self, png: bytes) -> str | None:
+        key = hashlib.blake2b(png, digest_size=16).hexdigest() + ".webp"
+        dest = self.thumbs_dir / key
+        if not dest.exists():
+            try:
+                tmp = dest.with_suffix(".tmp")
+                tmp.write_bytes(make_thumb(png))
+                tmp.replace(dest)
+            except Exception as e:
+                log.warning("thumbnail failed: %s", e)
+                return None
+        return key
+
+    def _save(self, r: Processed, is_new: bool) -> None:
+        f = r.found
+        if r.error == "stopped":
+            return
+        name = os.path.basename(f.path)
+        rel = os.path.relpath(os.path.dirname(f.path), f.root)
+        folder = "" if rel == "." else rel.replace(os.sep, "/")
+        ext = name.rsplit(".", 1)[-1].lower() if "." in name else ""
+        m = r.meta or {}
+        family = names.family_from_model(m.get("printer_model"))
+        source = "file" if family else None
+        if not family and ext == "3mf":
+            family = names.family_from_name(name)
+            source = "name" if family else None
+        now = time.time()
+        row = dict(
+            path=f.path, root=f.root, folder=folder, name=name, ext=ext, size=f.size, mtime=f.mtime,
+            hash=r.hash, stem=names.normalize_stem(name),
+            printer_model=m.get("printer_model"), printer_family=family, printer_source=source,
+            application=m.get("application"), designer_id=m.get("designer_id"), designer=m.get("designer"),
+            title=m.get("title"), plates=m.get("plates"),
+            colors=json.dumps(m.get("colors") or []), source_files=json.dumps(m.get("source_files") or []),
+            process=m.get("process"), thumb=r.thumb,
+            status="error" if r.error else "ok", error=r.error, now=now,
+        )
+        with self.db.transaction():
+            self.db.execute("""
+                INSERT INTO files(path, root, folder, name, ext, size, mtime, hash, stem, printer_model,
+                    printer_family, printer_source, application, designer_id, designer, title, plates, colors,
+                    source_files, process, thumb, status, error, first_seen, last_seen)
+                VALUES(:path, :root, :folder, :name, :ext, :size, :mtime, :hash, :stem, :printer_model,
+                    :printer_family, :printer_source, :application, :designer_id, :designer, :title, :plates,
+                    :colors, :source_files, :process, :thumb, :status, :error, :now, :now)
+                ON CONFLICT(path) DO UPDATE SET root=excluded.root, folder=excluded.folder, name=excluded.name,
+                    ext=excluded.ext, size=excluded.size, mtime=excluded.mtime, hash=excluded.hash,
+                    stem=excluded.stem, printer_model=excluded.printer_model,
+                    printer_family=excluded.printer_family, printer_source=excluded.printer_source,
+                    application=excluded.application, designer_id=excluded.designer_id,
+                    designer=excluded.designer, title=excluded.title, plates=excluded.plates,
+                    colors=excluded.colors, source_files=excluded.source_files, process=excluded.process,
+                    thumb=excluded.thumb, status=excluded.status, error=excluded.error,
+                    last_seen=excluded.last_seen
+            """, row)
+            fid = self.db.one("SELECT id FROM files WHERE path=?", (f.path,))["id"]
+            text = names.search_text(name, folder, f.root.rsplit("/", 1)[-1], m.get("title"), m.get("designer"),
+                                     m.get("printer_model"))
+            self.db.execute("DELETE FROM files_fts WHERE rowid=?", (fid,))
+            self.db.execute("INSERT INTO files_fts(rowid, text) VALUES(?, ?)", (fid, text))
+        if r.error:
+            self.progress["errors"] += 1
+        elif is_new:
+            self.progress["added"] += 1
+        else:
+            self.progress["changed"] += 1
+
+
+class AutoScan:
+    """Runs a scan every N minutes (from Settings)."""
+
+    def __init__(self, db: Database, scanner: Scanner):
+        self.db, self.scanner = db, scanner
+        self._stop = threading.Event()
+        self._thread = threading.Thread(target=self._loop, name="autoscan", daemon=True)
+
+    def start(self):
+        self._thread.start()
+
+    def stop(self):
+        self._stop.set()
+
+    def _loop(self):
+        self._stop.wait(5)
+        while not self._stop.is_set():
+            s = self.db.get_settings()
+            interval = float(s.get("scan_interval_min") or 0)
+            last = self.db.one("SELECT started FROM scans ORDER BY id DESC LIMIT 1")
+            due = interval > 0 and s.get("scan_roots") and (not last or time.time() - last["started"] >= interval * 60)
+            if due and not self.scanner.is_running():
+                self.scanner.start()
+            self._stop.wait(30)

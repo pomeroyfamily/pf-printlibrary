@@ -1,0 +1,16 @@
+# your catalog
+data/
+*.db
+*.db-wal
+*.db-shm
+# python / tools
+.venv/
+venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+# editors / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

@@ -1,0 +1,193 @@
+import os
+import time
+
+from app import names
+from app.config import parse_path_maps
+from app.threemf import read_3mf
+
+from .conftest import make_3mf, scan
+
+
+# ---------- path mapping ----------
+def test_path_maps_windows_roundtrip():
+    m = parse_path_maps("Y:\\=/models;Z:\\=/media")
+    assert m[0].to_pc("/models/3DPrint/Patreon/a b.3mf") == "Y:\\3DPrint\\Patreon\\a b.3mf"
+    assert m[0].to_pc("/models") == "Y:\\"
+    assert m[0].to_pc("/modelsX/a") is None
+    assert m[0].to_server("y:\\3DPrint\\x.stl") == "/models/3DPrint/x.stl"
+    assert m[1].to_server("Y:\\x") is None
+
+
+def test_path_map_subfolder():
+    m = parse_path_maps("Y:\\3DPrint=/models")[0]
+    assert m.to_pc("/models/Patreon/a.3mf") == "Y:\\3DPrint\\Patreon\\a.3mf"
+    assert m.to_server("Y:\\3DPrint\\Patreon") == "/models/Patreon"
+    assert m.to_server("Y:\\Other") is None
+
+
+# ---------- names ----------
+def test_normalize_stem_strips_printer_and_copies():
+    assert names.normalize_stem("Border_Collie_3MF_Pre_Painted_Bambu.3mf") == "border collie pre painted"
+    assert names.normalize_stem("Border_Collie_3MF_Pre_Painted_U1.3mf") == "border collie pre painted"
+    assert names.normalize_stem("dragon (1).3mf") == "dragon"
+    assert names.normalize_stem("dragon_u1.3mf") == "dragon"
+    assert names.normalize_stem("Bambu.3mf") == "bambu"  # all noise: keep it
+    assert names.normalize_stem("71bea05c-Border_Collie_Head_Pointy_Ears.stl") == "border collie head pointy ears"
+    assert names.normalize_stem("Cafe_Sign.stl") == "cafe sign"  # short hex-looking words stay
+
+
+def test_families():
+    assert names.family_from_model("Bambu Lab X1 Carbon") == "Bambu"
+    assert names.family_from_model("Elegoo Centauri Carbon") == "Elegoo"
+    assert names.family_from_model("Snapmaker U1") == "Snapmaker"
+    assert names.family_from_name("thing_CC.3mf") == "Elegoo"
+    assert names.family_from_name("thing.3mf") is None
+
+
+# ---------- 3MF reading ----------
+def test_read_3mf(tmp_path):
+    p = make_3mf(tmp_path / "x.3mf", "Snapmaker U1", application="Snapmaker_Orca-2.4.0", plates=3,
+                 colors=("#804000FF", "#000000"), source_file="Michael &amp; Myers.3mf")
+    i = read_3mf(p)
+    assert i.printer_model == "Snapmaker U1"
+    assert i.application == "Snapmaker_Orca-2.4.0"
+    assert i.designer_id == "84547831"
+    assert i.plates == 3
+    assert i.colors == ["#804000", "#000000"]
+    assert i.source_files == ["Michael & Myers.3mf"]
+    assert i.thumbnail and i.thumbnail[:4] == b"\x89PNG"
+
+
+# ---------- scanning + search ----------
+def test_scan_and_group(client, library):
+    s = scan(client, ["Y:\\3DPrint"])
+    assert s["progress"]["status"] == "done"
+    assert s["counts"]["ok"] == 13  # .txt ignored
+    r = client.get("/api/search", params={"q": "border collie"}).json()
+    titles = [g["title"] for g in r["groups"]]
+    assert "Border Collie Pre Painted" in titles
+    g = next(g for g in r["groups"] if g["title"] == "Border Collie Pre Painted")
+    assert sorted(f["printer_family"] for f in g["files"]) == ["Bambu", "Elegoo", "Snapmaker"]
+    assert all(f["printer_source"] == "file" for f in g["files"])
+    assert g["thumb"]
+    assert g["pc_folder"] == "Y:\\3DPrint\\Patreon\\Some Designer\\2026-07"
+    f = g["files"][0]
+    assert f["pc_path"].startswith("Y:\\3DPrint\\Patreon\\")
+    assert f["slicer"]  # mapped from the printer family
+
+
+def test_substring_search_finds_middle_of_word(client, library):
+    scan(client, ["Y:\\"])
+    r = client.get("/api/search", params={"q": "coon"}).json()
+    assert [f["name"] for g in r["groups"] for f in g["files"]] == ["something_something_raccoon.stl"]
+
+
+def test_no_clutter_phrase_vs_word(client, library):
+    scan(client, ["Y:\\"])
+    dice = client.get("/api/search", params={"q": "dice tower"}).json()
+    assert [g["title"] for g in dice["groups"]] == ["Dice Tower Castle"]
+    tower = client.get("/api/search", params={"q": "tower"}).json()
+    assert sorted(g["title"] for g in tower["groups"]) == ["Dice Tower Castle", "Display Tower Shelf"]
+
+
+def test_typo_falls_back_to_close_spelling(client, library):
+    scan(client, ["Y:\\"])
+    r = client.get("/api/search", params={"q": "racoon"}).json()
+    assert r["corrected"] == "raccoon"
+    assert r["total_files"] == 1
+
+
+def test_duplicates_and_name_family(client, library):
+    scan(client, ["Y:\\"])
+    r = client.get("/api/search", params={"q": "dragon"}).json()
+    assert len(r["groups"]) == 1
+    files = {f["name"]: f for f in r["groups"][0]["files"]}
+    assert files["dragon.3mf"]["copies"] == 2 and files["dragon (1).3mf"]["copies"] == 2
+    assert files["dragon_u1.3mf"]["printer_family"] == "Snapmaker"
+    assert files["dragon_u1.3mf"]["printer_source"] == "name"
+    detail = client.get(f"/api/files/{files['dragon.3mf']['id']}").json()
+    assert [c["name"] for c in detail["copies_at"]] == ["dragon (1).3mf"]
+
+
+def test_edited_file_details(client, library):
+    scan(client, ["Y:\\"])
+    r = client.get("/api/search", params={"q": "myers"}).json()
+    f = next(f for g in r["groups"] for f in g["files"] if f["ext"] == "3mf")
+    assert f["plates"] == 3
+    assert f["source_files"] == ["Michael Myers Bambu 3MF Pre Painted.3mf"]
+    assert f["colors"] == ["#804000", "#000000"]
+
+
+def test_rescan_skips_unchanged_and_marks_missing(client, library):
+    scan(client, ["Y:\\"])
+    s = scan(client, ["Y:\\"])
+    assert s["scans"][0]["added"] == 0 and s["scans"][0]["changed"] == 0
+    os.remove(library / "3DPrint" / "Dump" / "Display_Tower_Shelf.stl")
+    target = library / "3DPrint" / "Dump" / "Dice_Tower_Castle.stl"
+    target.write_bytes(target.read_bytes() + b"\0")
+    os.utime(target, (time.time() + 5, time.time() + 5))
+    s = scan(client, ["Y:\\"])
+    assert s["scans"][0]["missing"] == 1 and s["scans"][0]["changed"] == 1
+    assert client.get("/api/search", params={"q": "display"}).json()["total_files"] == 0
+    assert client.get("/api/search", params={"q": "display", "missing": True}).json()["total_files"] == 1
+
+
+def test_offline_root_does_not_mark_missing(client, library, tmp_path):
+    scan(client, ["Y:\\3DPrint\\Dump"])
+    # simulate the share going away: settings still point at it
+    dump = library / "3DPrint" / "Dump"
+    dump.rename(library / "3DPrint" / "Dump_away")
+    client.post("/api/scan")
+    for _ in range(100):
+        s = client.get("/api/status").json()
+        if not s["progress"]["running"]:
+            break
+        time.sleep(0.05)
+    assert s["scans"][0]["missing"] == 0
+    assert "not reachable" in (s["scans"][0]["message"] or "")
+    assert s["counts"].get("missing", 0) == 0
+
+
+def test_settings_reject_unmapped_and_missing(client, library):
+    r = client.put("/api/settings", json={"scan_roots": ["C:\\Windows"]})
+    assert r.status_code == 400
+    r = client.put("/api/settings", json={"scan_roots": ["Y:\\NoSuchFolder"]})
+    assert r.status_code == 400
+    r = client.put("/api/settings", json={"scan_roots": ["Y:\\3DPrint\\Patreon"]})
+    assert r.status_code == 200
+    assert r.json()["scan_roots"] == [str(library / "3DPrint" / "Patreon")]
+
+
+def test_folder_picker_stays_inside_mapped(client, library):
+    top = client.get("/api/folders").json()
+    assert top["folders"][0]["pc_path"] == "Y:\\"
+    r = client.get("/api/folders", params={"path": str(library / "3DPrint")}).json()
+    assert {f["pc_path"] for f in r["folders"]} == {"Y:\\3DPrint\\Dump", "Y:\\3DPrint\\Patreon"}
+    assert client.get("/api/folders", params={"path": "/etc"}).status_code == 404
+    assert client.get("/api/folders", params={"path": str(library / ".." / "data")}).status_code == 404
+
+
+def test_download_and_thumb(client, library):
+    scan(client, ["Y:\\"])
+    groups = client.get("/api/search", params={"q": "border collie"}).json()["groups"]
+    g = next(g for g in groups if g["title"] == "Border Collie Pre Painted")
+    d = client.get(f"/api/files/{g['files'][0]['id']}/download")
+    assert d.status_code == 200 and d.content[:2] == b"PK"
+    t = client.get(f"/api/thumbs/{g['thumb']}")
+    assert t.status_code == 200 and t.content[:4] == b"RIFF"
+    assert client.get("/api/thumbs/..%2Fprintlibrary.db").status_code == 404
+
+
+def test_page_and_guard(client):
+    r = client.get("/")
+    assert r.status_code == 200 and "Print Library" in r.text
+    assert "content-security-policy" in r.headers
+    assert client.get("/", headers={"host": "evil.example.com"}).status_code == 421
+    assert client.post("/api/scan", headers={"origin": "http://evil.example.com"}).status_code == 403
+
+
+def test_helper_script_has_roots(client):
+    r = client.get("/helper/install.ps1")
+    assert r.status_code == 200
+    assert "'[\"Y:\\\\\"]'" in r.text  # JSON list of allowed roots, inside a PowerShell single-quoted string
+    assert "printlibrary" in r.text and "__ALLOWED_ROOTS_JSON__" not in r.text

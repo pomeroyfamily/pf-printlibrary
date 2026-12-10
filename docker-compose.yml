@@ -1,0 +1,23 @@
+# Print Library (PL) - TrueNAS: Apps > Discover Apps > (three dots) Install via YAML, paste this, Save.
+# Any other Linux machine with Docker:  docker compose up -d
+# Then open http://<NAS IP>:8770, press the gear, pick the folders to scan, and press Scan now.
+services:
+  pf-printlibrary:
+    image: ghcr.io/pomeroyfamily/pf-printlibrary:latest
+    container_name: pf-printlibrary
+    ports:
+      - "8770:8770"
+    environment:
+      TZ: America/Los_Angeles
+      # How your Windows PCs see the folder mounted at /models below. Several: 'Y:\=/models;Z:\=/media'
+      PL_PATHS: 'Y:\=/models'
+      # Reaching it by a domain name (Cloudflare Tunnel, reverse proxy)? List it:
+      # PL_ALLOWED_HOSTS: "printlibrary.example.com"
+    volumes:
+      - printlibrary-data:/data              # the catalog + thumbnails; survives updates
+      # The dataset behind your Y: drive (SMB share media_bp), READ-ONLY - Print Library never changes your files.
+      - /mnt/bulkpool/media:/models:ro
+    restart: unless-stopped
+
+volumes:
+  printlibrary-data:

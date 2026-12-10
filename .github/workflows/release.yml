@@ -1,0 +1,68 @@
+# Publishes the ready-made image when a GitHub release is published (its tag, e.g. v0.6.0).
+# Triggered by the release itself, not the tag push: on 2026-12-07 publishing v0.6.0 created the tag but GitHub
+# never started the tag-push run, so no image was built.
+# The image is only published if the tests pass AND the built container starts and answers.
+name: Release
+# If GitHub drops the event again: Actions -> Release -> Run workflow, "Use workflow from" = Tags -> the version.
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7
+        with:
+          python-version: "3.13"
+      - run: pip install -r requirements-dev.txt
+      - run: python -m pytest -q
+
+  publish:
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1  # v4
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069  # v4
+      - name: Build for a smoke test
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc  # v7
+        with:
+          context: .
+          load: true
+          tags: pf-printlibrary:smoke
+      - name: Smoke test - the container starts, answers and keeps its data in a volume
+        run: |
+          docker volume create pl-smoke
+          docker run -d --name smoke -p 8770:8770 -v pl-smoke:/data pf-printlibrary:smoke
+          for i in $(seq 1 30); do curl -fsS http://127.0.0.1:8770/api/status >/dev/null && break; sleep 1; done
+          curl -fsS http://127.0.0.1:8770/api/status >/dev/null
+          curl -fsS http://127.0.0.1:8770/ | grep -q "Print Library"
+          docker exec smoke ls /data/printlibrary.db
+          docker rm -f smoke
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550  # v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: meta
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302  # v6
+        with:
+          images: ghcr.io/${{ github.repository }}
+          tags: |
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=raw,value=latest,enable=${{ !contains(github.ref_name, '-') }}
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc  # v7
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}

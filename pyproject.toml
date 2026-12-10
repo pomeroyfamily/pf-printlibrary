@@ -1,0 +1,12 @@
+[project]
+name = "pf-printlibrary"
+version = "0.1.0"
+description = "Print Library (PL): find and organize 3MF/STL model files across the NAS and PCs"
+license = "MIT"
+readme = "README.md"
+requires-python = ">=3.11"
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+addopts = "-p no:cacheprovider"
