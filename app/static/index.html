@@ -3,86 +3,97 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="color-scheme" content="dark light">
 <title>Print Library</title>
-<link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+<meta name="theme-color" content="#E6EAEE" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#14191F" media="(prefers-color-scheme: dark)">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600;700&family=Barlow+Semi+Condensed:wght@500;600;700&display=swap" rel="stylesheet">
+<script src="/static/theme.js"></script>
 <link rel="stylesheet" href="/static/app.css">
+<link rel="icon" href="/static/icon.svg" type="image/svg+xml">
 <script src="/static/app.js" defer></script>
 </head>
 <body>
 <header class="top">
-  <div class="brand"><img src="/static/icon.svg" alt=""><span>Print Library</span></div>
-  <form id="searchForm" class="search" role="search" autocomplete="off">
-    <input id="q" type="search" placeholder="Search models — part of a name, a designer, a folder…" aria-label="Search" autofocus>
-    <select id="family" aria-label="Printer">
-      <option value="">All printers</option>
-    </select>
-    <select id="ext" aria-label="File type">
-      <option value="">All types</option>
-      <option value="3mf">3MF</option>
-      <option value="stl">STL</option>
-      <option value="obj">OBJ</option>
-      <option value="step">STEP</option>
-      <option value="zip">ZIP</option>
-      <option value="pdf">PDF</option>
-    </select>
-  </form>
-  <button id="statusBtn" class="pill" type="button" title="Scan status">…</button>
-  <button id="settingsBtn" class="icon-btn" type="button" title="Settings" aria-label="Settings">⚙</button>
+  <div class="top-corner">
+    <button type="button" class="live-read" id="statusBtn" title="Scan status"><i aria-hidden="true"></i><span id="statusText">Connecting…</span></button>
+  </div>
+  <div class="top-title">
+    <h1>Print Library</h1>
+    <form id="searchForm" class="tools" role="search" autocomplete="off">
+      <input id="q" class="search" type="search" placeholder="Search: part of a name, a designer, a folder…" aria-label="Search" autofocus>
+      <select id="family" class="tool-btn" aria-label="Printer">
+        <option value="">All printers</option>
+      </select>
+      <select id="ext" class="tool-btn" aria-label="File type">
+        <option value="">All types</option>
+        <option value="3mf">3MF</option>
+        <option value="stl">STL</option>
+        <option value="obj">OBJ</option>
+        <option value="step">STEP</option>
+        <option value="zip">ZIP</option>
+        <option value="pdf">PDF</option>
+      </select>
+    </form>
+  </div>
+  <div class="top-actions">
+    <button type="button" class="icon-btn gear" id="settingsBtn" title="Settings" aria-label="Settings">⚙</button>
+  </div>
 </header>
 
 <main>
-  <p id="summary" class="summary"></p>
-  <section id="results" class="results"></section>
-  <p id="empty" class="empty hidden"></p>
+  <p id="summary" class="summary muted"></p>
+  <section id="results" class="grid"></section>
+  <div id="empty" class="empty-state" hidden><h2 id="emptyTitle"></h2><p id="emptyText" class="muted"></p></div>
 </main>
 
-<dialog id="settings">
-  <form method="dialog" class="dlg">
-    <header class="dlg-head"><h2>Settings</h2><button class="icon-btn" value="close" aria-label="Close">✕</button></header>
-
-    <section>
+<dialog class="sheet" id="settings" aria-labelledby="settingsTitle">
+  <div class="sheet-head"><h2 id="settingsTitle">Settings</h2><button type="button" class="icon-btn" data-close aria-label="Close">✕</button></div>
+  <div class="sheet-body">
+    <section class="sec">
       <h3>Folders to scan</h3>
-      <p class="note">Pick folders inside the drives this server can see. Nothing in them is ever changed.</p>
-      <ul id="roots" class="roots"></ul>
+      <p class="note">Pick folders on the drives this server can see. Nothing in them is ever changed.</p>
+      <ul id="roots" class="pick-list"></ul>
       <div class="picker">
-        <div class="picker-path"><button type="button" id="pickUp" class="small">↑</button><span id="pickPath"></span>
-          <button type="button" id="pickAdd" class="small primary">Add this folder</button></div>
-        <ul id="pickList" class="pick-list"></ul>
+        <div class="picker-path"><button type="button" id="pickUp" class="btn sm ghost" aria-label="Up one folder">↑</button><span id="pickPath"></span>
+          <button type="button" id="pickAdd" class="btn sm">Add this folder</button></div>
+        <ul id="pickList" class="picker-list"></ul>
       </div>
-      <label class="row">Rescan every <input id="interval" type="number" min="0" step="5"> minutes <span class="note">(0 = only when you press Scan)</span></label>
+      <label class="field"><span>Rescan every (minutes)</span><small>0 = only when you press Scan now</small>
+        <input id="interval" type="number" min="0" step="5"></label>
     </section>
 
-    <section>
+    <section class="sec">
       <h3>Slicers</h3>
-      <p class="note">Which slicer opens a 3MF is decided by the printer saved inside it. Names must match the slicers the helper found on your PC (shown when you install it).</p>
-      <div id="slicerMap" class="grid2"></div>
+      <p class="note">The printer saved inside a 3MF decides which slicer opens it. Use the names the helper listed when you installed it.</p>
+      <div id="slicerMap" class="field-grid"></div>
     </section>
 
-    <section>
+    <section class="sec">
       <h3>This device</h3>
-      <label class="row"><input id="helperOn" type="checkbox"> The Print Library helper is installed on this PC (shows Open and Folder buttons)</label>
-      <label class="row">My drive is <input id="myPrefix" type="text" placeholder="same as server" size="10"> instead of <span id="serverPrefix" class="mono"></span></label>
+      <label class="follow-check"><input id="helperOn" type="checkbox"> The Print Library helper is installed on this PC
+        <small class="muted">Shows the Open and Folder buttons.</small></label>
+      <label class="field"><span>My NAS drive letter</span><small>Only if this PC doesn't use <b id="serverPrefix"></b></small>
+        <input id="myPrefix" type="text" placeholder="same as server"></label>
       <p class="note">Windows PC: <a href="/helper/install.ps1" download>download the helper installer</a>, then right-click it &gt; Run with PowerShell. Run it again after installing a new slicer.</p>
     </section>
 
-    <section>
+    <section class="sec">
       <h3>Scanning</h3>
-      <div class="row"><button type="button" id="scanNow" class="primary">Scan now</button><button type="button" id="scanStop">Stop</button></div>
+      <div class="row-actions"><button type="button" id="scanNow" class="btn primary">Scan now</button><button type="button" id="scanStop" class="btn">Stop</button></div>
       <div id="scanInfo" class="scan-info"></div>
     </section>
 
-    <footer class="dlg-foot"><span id="saveMsg" class="note"></span><button type="button" id="saveSettings" class="primary">Save</button></footer>
-  </form>
+    <div class="row-actions save-row"><span id="saveMsg" class="note"></span><button type="button" id="saveSettings" class="btn primary">Save</button></div>
+  </div>
 </dialog>
 
-<dialog id="fileDlg">
-  <form method="dialog" class="dlg">
-    <header class="dlg-head"><h2 id="fileTitle"></h2><button class="icon-btn" value="close" aria-label="Close">✕</button></header>
-    <div id="fileBody"></div>
-  </form>
+<dialog class="sheet wide" id="fileDlg" aria-labelledby="fileTitle">
+  <div class="sheet-head"><h2 id="fileTitle"></h2><button type="button" class="icon-btn" data-close aria-label="Close">✕</button></div>
+  <div class="sheet-body" id="fileBody"></div>
 </dialog>
 
-<div id="toast" class="toast hidden" role="status"></div>
+<div id="toast" class="toast" role="status" hidden></div>
 </body>
 </html>

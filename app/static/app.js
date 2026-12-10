@@ -37,9 +37,9 @@ let toastTimer;
 function toast(msg) {
   const t = $("toast");
   t.textContent = msg;
-  t.classList.remove("hidden");
+  t.hidden = false;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => t.classList.add("hidden"), 3500);
+  toastTimer = setTimeout(() => { t.hidden = true; }, 3500);
 }
 const fmtSize = (n) => n > 1e9 ? (n / 1e9).toFixed(1) + " GB" : n > 1e6 ? (n / 1e6).toFixed(1) + " MB" : Math.max(1, Math.round(n / 1e3)) + " KB";
 const fmtDate = (t) => new Date(t * 1000).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
@@ -83,19 +83,20 @@ function slicerNames() {
 }
 
 // ---------- results ----------
-function famBadge(fam) {
-  return el("span", { class: `badge fam-${fam || "none"}`, text: fam || "?" });
+function famBadge(fam, guessed) {
+  return el("span", { class: `chip f-${fam || "none"}${guessed ? " guess" : ""}`,
+    title: guessed ? "Guessed from the file name" : null }, el("i"), fam || "Unknown printer");
 }
 function fileRow(f) {
   const acts = el("span", { class: "acts" });
   if (LS.helper && f.status !== "missing") {
     if (["3mf", "stl", "obj", "step", "stp"].includes(f.ext)) {
-      acts.append(el("button", { type: "button", class: "primary", title: f.slicer ? `Open in ${f.slicer}` : "Open",
+      acts.append(el("button", { type: "button", class: "btn sm primary", title: f.slicer ? `Open in ${f.slicer}` : "Open",
         text: "Open", onclick: () => launch("open", f, f.slicer) }));
     }
-    acts.append(el("button", { type: "button", title: "Show in Explorer", text: "Folder", onclick: () => launch("folder", f) }));
+    acts.append(el("button", { type: "button", class: "btn sm", title: "Show in Explorer", text: "Folder", onclick: () => launch("folder", f) }));
   } else {
-    acts.append(el("button", { type: "button", title: "Copy path", text: "Copy path", onclick: () => copyPath(f) }));
+    acts.append(el("button", { type: "button", class: "btn sm", title: "Copy path", text: "Copy path", onclick: () => copyPath(f) }));
   }
   const meta = [];
   if (f.ext === "3mf" && f.plates) meta.push(`${f.plates} plate${f.plates > 1 ? "s" : ""}`);
@@ -104,28 +105,28 @@ function fileRow(f) {
     el("span", { class: `ext e${f.ext}`, text: f.ext.toUpperCase() }),
     el("span", { class: "fname", title: f.name, text: f.name, onclick: () => showFile(f.id) }),
     el("span", { class: "info" },
-      f.ext === "3mf" ? famBadge(f.printer_family) : null,
-      el("span", { class: "meta", text: meta.join(" · ") }),
+      f.ext === "3mf" ? famBadge(f.printer_family, f.printer_source === "name") : null,
+      el("span", { text: meta.join(" · ") }),
       f.copies > 1 ? el("span", { class: "copies", title: "Exact copies of this file exist elsewhere", text: `×${f.copies} copies` }) : null),
     acts);
 }
 function card(g) {
-  const img = g.thumb
-    ? el("img", { class: "thumb", src: `/api/thumbs/${g.thumb}`, alt: "", loading: "lazy" })
-    : el("div", { class: "thumb none", text: "no picture" });
-  const badges = el("div", { class: "badges" }, g.families.map(famBadge));
-  const folderText = g.pc_folder ? myPath(g.pc_folder) : (g.folder || "/");
-  const folder = el("div", { class: "folder", title: "Search this folder", text: folderText,
+  const thumb = el("div", { class: "thumb" });
+  if (g.thumb) thumb.append(el("img", { src: `/api/thumbs/${g.thumb}`, alt: "", loading: "lazy" }));
+  else thumb.textContent = "No picture";
+  const where = el("p", { class: "where", title: "Search this folder", text: g.pc_folder ? myPath(g.pc_folder) : (g.folder || "/"),
     onclick: () => { $("q").value = g.folder.split("/").pop() || ""; runSearch(); } });
-  return el("article", { class: "card" },
-    el("div", { class: "card-top" }, img,
-      el("div", { class: "card-info" }, el("h3", { text: g.title }), folder, badges)),
+  const kind = g.files.some((f) => f.ext === "3mf") ? "3mf" : "other";
+  return el("article", { class: "card", "data-kind": kind },
+    el("div", { class: "card-head" }, thumb,
+      el("div", { class: "card-name" }, el("h3", { text: g.title }), where,
+        g.families.length ? el("div", { class: "chips" }, g.families.map((f) => famBadge(f))) : null)),
     el("ul", { class: "files" }, g.files.map(fileRow)));
 }
 function render(groups, summary) {
   const box = $("results");
   box.replaceChildren(...groups.map(card));
-  $("empty").classList.toggle("hidden", groups.length > 0);
+  $("empty").hidden = groups.length > 0;
   $("summary").replaceChildren(...summary);
 }
 
@@ -140,7 +141,8 @@ async function runSearch() {
     if (!q) {
       const r = await api("/api/recent");
       if (lastQuery !== key) return;
-      $("empty").textContent = "Nothing cataloged yet. Open Settings (⚙), pick the folders to scan, and press Scan now.";
+      $("emptyTitle").textContent = "Nothing cataloged yet";
+      $("emptyText").textContent = "Open Settings (⚙), pick the folders to scan, and press Scan now.";
       render(r.groups, r.groups.length ? ["Newest models"] : []);
       return;
     }
@@ -151,7 +153,8 @@ async function runSearch() {
     s.push(el("b", { text: String(r.total_groups || 0) }), ` model${r.total_groups === 1 ? "" : "s"}, `,
       el("b", { text: String(r.total_files || 0) }), ` file${r.total_files === 1 ? "" : "s"}`);
     if ((r.total_groups || 0) > r.groups.length) s.push(` (first ${r.groups.length} shown)`);
-    $("empty").textContent = `Nothing matches “${q}”.`;
+    $("emptyTitle").textContent = `Nothing matches “${q}”`;
+    $("emptyText").textContent = "Try part of a word, or check the printer and type filters.";
     render(r.groups, s);
   } catch (e) { toast(e.message); }
 }
@@ -161,10 +164,10 @@ async function showFile(id) {
   let f;
   try { f = await api(`/api/files/${id}`); } catch (e) { toast(e.message); return; }
   $("fileTitle").textContent = f.name;
-  const dl = el("dl", { class: "detail" });
+  const dl = el("dl", { class: "kv" });
   const add = (k, v) => { if (v != null && v !== "" && !(Array.isArray(v) && !v.length)) dl.append(el("dt", { text: k }), el("dd", {}, v)); };
   add("Where", myPath(f.pc_path) || f.path);
-  add("Printer", f.printer_model ? `${f.printer_model}` : f.printer_family ? `${f.printer_family} (guessed from the name)` : null);
+  add("Printer", f.printer_model ? `${f.printer_model}` : f.printer_family ? `${f.printer_family} (guessed from the file name)` : null);
   add("Print settings", f.process);
   add("Plates", f.plates ? String(f.plates) : null);
   if (f.colors && f.colors.length) {
@@ -179,26 +182,27 @@ async function showFile(id) {
   add("Modified", fmtDate(f.mtime));
   add("Status", f.status === "ok" ? null : f.status + (f.error ? `: ${f.error}` : ""));
 
-  const acts = el("div", { class: "actions" });
+  const acts = el("div", { class: "row-actions" });
   if (LS.helper && f.status !== "missing") {
     if (["3mf", "stl", "obj", "step", "stp"].includes(f.ext)) {
-      acts.append(el("button", { type: "button", class: "primary", text: f.slicer ? `Open in ${f.slicer}` : "Open",
+      acts.append(el("button", { type: "button", class: "btn primary", text: f.slicer ? `Open in ${f.slicer}` : "Open",
         onclick: () => launch("open", f, f.slicer) }));
       for (const s of slicerNames().filter((s) => s !== f.slicer)) {
-        acts.append(el("button", { type: "button", text: `Open in ${s}`, onclick: () => launch("open", f, s) }));
+        acts.append(el("button", { type: "button", class: "btn", text: `Open in ${s}`, onclick: () => launch("open", f, s) }));
       }
     }
-    acts.append(el("button", { type: "button", text: "Show in folder", onclick: () => launch("folder", f) }));
+    acts.append(el("button", { type: "button", class: "btn", text: "Show in folder", onclick: () => launch("folder", f) }));
   }
-  acts.append(el("button", { type: "button", text: "Copy path", onclick: () => copyPath(f) }));
-  acts.append(el("a", { href: `/api/files/${f.id}/download`, download: f.name }, el("button", { type: "button", text: "Download" })));
+  acts.append(el("button", { type: "button", class: "btn", text: "Copy path", onclick: () => copyPath(f) }));
+  acts.append(el("a", { class: "btn", href: `/api/files/${f.id}/download`, download: f.name, text: "Download" }));
 
   const body = [];
   if (f.thumb) body.push(el("img", { class: "big-thumb", src: `/api/thumbs/${f.thumb}`, alt: "" }));
   body.push(acts, dl);
   if (f.copies_at.length) {
-    body.push(el("h3", { text: `Same file in ${f.copies_at.length} other place${f.copies_at.length > 1 ? "s" : ""}` }));
-    body.push(el("ul", { class: "files" }, f.copies_at.map((c) => fileRow({ ...c, copies: 1 }))));
+    body.push(el("section", { class: "sec" },
+      el("h3", { text: `Same file in ${f.copies_at.length} other place${f.copies_at.length > 1 ? "s" : ""}` }),
+      el("ul", { class: "files" }, f.copies_at.map((c) => fileRow({ ...c, copies: 1 })))));
   }
   $("fileBody").replaceChildren(...body);
   $("fileDlg").showModal();
@@ -211,27 +215,31 @@ async function refreshStatus() {
     const p = s.progress || {};
     const btn = $("statusBtn");
     const total = Object.values(s.counts).reduce((a, b) => a + b, 0) - (s.counts.missing || 0);
+    btn.classList.remove("off");
     if (p.running) {
-      btn.textContent = `Scanning… ${p.seen} found, ${p.added + p.changed} read`;
+      $("statusText").textContent = `Scanning… ${p.seen.toLocaleString()} found, ${(p.added + p.changed).toLocaleString()} read`;
       btn.classList.add("busy");
     } else {
       const last = s.scans[0];
-      btn.textContent = `${total.toLocaleString()} files${last && last.finished ? " · scanned " + fmtAgo(last.finished) : ""}`;
+      $("statusText").textContent = `${total.toLocaleString()} files${last && last.finished ? " · scanned " + fmtAgo(last.finished) : ""}`;
       btn.classList.remove("busy");
     }
     renderScanInfo(s);
     return s;
-  } catch { /* server restarting */ }
+  } catch {
+    $("statusBtn").classList.add("off");
+    $("statusText").textContent = "Not connected";
+  }
 }
 function renderScanInfo(s) {
   const p = s.progress || {};
   const parts = [];
   if (p.running) parts.push(el("p", { text: `Scanning: ${p.seen} files found, ${p.added} new, ${p.changed} changed, ${p.errors} unreadable.` }),
-    el("p", { class: "mono", text: p.current || "" }));
+    el("p", { class: "cur", text: p.current || "" }));
   const exts = Object.entries(s.by_ext).map(([k, v]) => `${v} ${k.toUpperCase()}`).join(", ");
   parts.push(el("p", { text: `In the catalog: ${exts || "nothing yet"}${s.counts.missing ? ` · ${s.counts.missing} missing` : ""}${s.counts.error ? ` · ${s.counts.error} unreadable` : ""}` }));
   if (s.scans.length) {
-    const t = el("table", {}, el("tr", {}, ["Started", "Status", "Found", "New", "Changed", "Missing", "Note"].map((h) => el("th", { text: h }))));
+    const t = el("table", { class: "usage-table" }, el("tr", {}, ["Started", "Status", "Found", "New", "Changed", "Missing", "Note"].map((h) => el("th", { text: h }))));
     for (const r of s.scans) {
       t.append(el("tr", {}, [fmtAgo(r.started), r.status, r.seen, r.added, r.changed, r.missing, r.message || ""].map((v) => el("td", { text: String(v) }))));
     }
@@ -273,9 +281,9 @@ function rootLabel(server) {
 function renderRoots() {
   const ul = $("roots");
   ul.replaceChildren(...draftRoots.map((r) => el("li", {},
-    el("span", { class: "mono", text: rootLabel(r) }),
-    el("button", { type: "button", class: "small", text: "Remove", onclick: () => { draftRoots = draftRoots.filter((x) => x !== r); renderRoots(); } }))));
-  if (!draftRoots.length) ul.append(el("li", {}, el("span", { class: "note", text: "No folders yet — pick one below." })));
+    el("span", { text: rootLabel(r) }),
+    el("button", { type: "button", class: "btn sm", text: "Remove", onclick: () => { draftRoots = draftRoots.filter((x) => x !== r); renderRoots(); } }))));
+  if (!draftRoots.length) ul.append(el("li", { class: "none", text: "No folders yet. Pick one below." }));
 }
 async function pick(path) {
   try {
@@ -285,8 +293,8 @@ async function pick(path) {
     $("pickUp").disabled = !r.path;
     $("pickUp").onclick = () => pick(r.parent || "");
     $("pickAdd").disabled = !r.path;
-    $("pickList").replaceChildren(...r.folders.map((f) => el("li", { text: "📁 " + (f.pc_path || f.path), onclick: () => pick(f.path) })));
-    if (!r.folders.length) $("pickList").append(el("li", { class: "note", text: r.path ? "No folders inside." : "No mapped drives (PL_PATHS)." }));
+    $("pickList").replaceChildren(...r.folders.map((f) => el("li", { text: (f.pc_path || f.path).split(/[\\/]/).filter(Boolean).pop() || f.pc_path, title: f.pc_path, onclick: () => pick(f.path) })));
+    if (!r.folders.length) $("pickList").append(el("li", { class: "none", text: r.path ? "No folders inside." : "No mapped drives (PL_PATHS)." }));
   } catch (e) { toast(e.message); }
 }
 async function saveSettings() {
@@ -313,6 +321,9 @@ function init() {
   $("family").addEventListener("change", runSearch);
   $("ext").addEventListener("change", runSearch);
   $("settingsBtn").addEventListener("click", openSettings);
+  for (const d of document.querySelectorAll("dialog")) {
+    d.addEventListener("click", (e) => { if (e.target === d || e.target.closest("[data-close]")) d.close(); });
+  }
   $("statusBtn").addEventListener("click", openSettings);
   $("pickAdd").addEventListener("click", () => { if (pickCurrent && !draftRoots.includes(pickCurrent)) { draftRoots.push(pickCurrent); renderRoots(); } });
   $("saveSettings").addEventListener("click", saveSettings);
