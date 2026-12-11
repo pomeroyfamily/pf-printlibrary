@@ -505,12 +505,19 @@ async function refreshAi() {
     : p.running ? "Wait for the current run to finish." : "";
   $("aiCmpNote").hidden = !note; $("aiCmpNote").textContent = note;
 }
+// the "compare with" list: every model except the one tagging; keeps your pick when the list is rebuilt
+function fillCmpModels(base) {
+  const keep = $("aiCmpModel").value;
+  const opts = (SETTINGS.ai_models || []).filter((m) => m.id !== base);
+  $("aiCmpModel").replaceChildren(...opts.map((m) => el("option", { value: m.id, text: m.name })));
+  if (opts.some((m) => m.id === keep)) $("aiCmpModel").value = keep;
+}
 function fillAiSettings() {
   const models = SETTINGS.ai_models || [];
   const opt = (m) => el("option", { value: m.id, text: `${m.name} ($${m.in} / $${m.out} per M tokens)` });
   $("aiModel").replaceChildren(...models.map(opt));
   $("aiModel").value = SETTINGS.ai_model;
-  $("aiCmpModel").replaceChildren(...models.filter((m) => m.id !== SETTINGS.ai_model).map((m) => el("option", { value: m.id, text: m.name })));
+  fillCmpModels(SETTINGS.ai_model);
   $("aiAuto").checked = !!SETTINGS.ai_auto;
   $("hideMature").checked = !!SETTINGS.hide_mature;
   $("aliases").value = (SETTINGS.search_aliases || []).map(([a, b]) => `${a} = ${b}`).join("\n");
@@ -835,10 +842,7 @@ function init() {
     try { SETTINGS = { ...SETTINGS, ...(await api("/api/settings", { method: "PUT", body: JSON.stringify({ ai_clear_key: true }) })) }; fillAiSettings(); aiSay("Key removed."); }
     catch (e) { aiSay(e.message, true); }
   });
-  $("aiModel").addEventListener("change", () => {
-    refreshAi();
-    $("aiCmpModel").replaceChildren(...(SETTINGS.ai_models || []).filter((m) => m.id !== $("aiModel").value).map((m) => el("option", { value: m.id, text: m.name })));
-  });
+  $("aiModel").addEventListener("change", () => { refreshAi(); fillCmpModels($("aiModel").value); });
   $("aiCmp").addEventListener("click", async () => {
     if (!(await saveSettings())) return;
     try { await api("/api/ai/compare", { method: "POST", body: JSON.stringify({ model: $("aiCmpModel").value, n: 20 }) }); aiSay("Comparing…", false, true); refreshAi(); refreshStatus(); }
