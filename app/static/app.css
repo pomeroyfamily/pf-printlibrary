@@ -178,6 +178,7 @@ main { padding: 0 24px 32px; }
 .file.missing { opacity: .55; }
 .file.missing .fname { text-decoration: line-through; }
 
+.more { display: flex; justify-content: center; padding: 20px 0 8px; }
 .empty-state { max-width: 420px; margin: 10vh auto; text-align: center; display: grid; gap: 10px; justify-items: center; }
 .empty-state h2 { font-size: 22px; }
 

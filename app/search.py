@@ -26,15 +26,15 @@ FOLDER_GROUP = "\x00folder"   # group key for "the whole folder is one model"
 
 def stl_only_folders(db: Database, folders: set[tuple]) -> set[tuple]:
     """(root, folder) pairs whose cataloged models are all STL/OBJ (at least two, no 3MF)."""
-    out = set()
-    for root, folder in folders:
-        exts = {r["ext"]: r["n"] for r in db.query(
-            "SELECT ext, count(*) AS n FROM files WHERE root=? AND folder=? AND status='ok' GROUP BY ext",
-            (root, folder))}
-        meshes = sum(n for e, n in exts.items() if e in MESH_EXTS)
-        if meshes >= 2 and not exts.get("3mf"):
-            out.add((root, folder))
-    return out
+    if not folders:
+        return set()
+    counts: dict[tuple, dict] = {}
+    for r in db.query("SELECT root, folder, ext, count(*) AS n FROM files WHERE status='ok' AND folder != '' "
+                      "AND ext IN ('3mf','stl','obj') GROUP BY root, folder, ext"):
+        k = (r["root"], r["folder"])
+        if k in folders:
+            counts.setdefault(k, {})[r["ext"]] = r["n"]
+    return {k for k, c in counts.items() if not c.get("3mf") and c.get("stl", 0) + c.get("obj", 0) >= 2}
 
 
 @dataclass
@@ -88,7 +88,7 @@ def _candidates(db: Database, qwords: list[str], include_missing: bool) -> list[
 
 
 def search(db: Database, vocab: Vocabulary, q: str, *, include_missing: bool = False,
-           family: str | None = None, ext: str | None = None) -> dict:
+           family: str | None = None, ext: str | None = None, offset: int = 0, limit: int = 60) -> dict:
     qwords = names.words(q)
     if not qwords:
         return {"query": q, "groups": [], "total_files": 0, "corrected": None}
@@ -130,7 +130,8 @@ def search(db: Database, vocab: Vocabulary, q: str, *, include_missing: bool = F
     groups = group_rows(db, rows, tier, qwords)
     groups.sort(key=lambda g: (g["tier"], -g["name_hit"], 0 if g["thumb"] else 1, -g["newest"]))
     total = sum(len(g["files"]) for g in groups)
-    return {"query": q, "groups": groups[:MAX_GROUPS], "total_groups": len(groups), "total_files": total,
+    return {"query": q, "groups": groups[offset:offset + limit], "offset": offset, "total_groups": len(groups),
+            "total_files": total,
             "corrected": corrected}
 
 
@@ -199,6 +200,7 @@ def group_rows(db: Database, rows, tier: dict[int, int] | None = None,
             "tier": t,
             "name_hit": name_hit,
             "newest": max(r["mtime"] for r in rs),
+            "added": max(r["first_seen"] for r in rs),
             "families": sorted({r["printer_family"] for r in rs if r["printer_family"]}),
             "designer": next((r["designer"] for r in rs if r["designer"]), None),
             "designer_id": next((r["designer_id"] for r in rs if r["designer_id"]), None),
@@ -242,3 +244,23 @@ def file_dict(r, copies: int = 1) -> dict:
         "thumbs": pictures(r),
         "copies": copies,
     }
+
+
+def browse(db: Database, *, sort: str = "newest", family: str | None = None, ext: str | None = None,
+           offset: int = 0, limit: int = 60) -> dict:
+    """Every model in the catalog, a page at a time."""
+    only = "" if db.get_settings().get("show_other_files") else "AND ext IN ('3mf','stl','obj')"
+    rows = db.query(f"SELECT * FROM files WHERE status='ok' {only}")
+    if family:
+        rows = [r for r in rows if (r["printer_family"] or "").lower() == family.lower()]
+    if ext:
+        rows = [r for r in rows if r["ext"] == ext.lower()]
+    groups = group_rows(db, rows)
+    if sort == "name":
+        groups.sort(key=lambda g: (g["title"].lower(), g["folder"].lower()))
+    elif sort == "folder":
+        groups.sort(key=lambda g: (g["root"], g["folder"].lower(), g["title"].lower()))
+    else:  # newest added first
+        groups.sort(key=lambda g: -g["added"])
+    return {"groups": groups[offset:offset + limit], "offset": offset, "total_groups": len(groups),
+            "total_files": sum(len(g["files"]) for g in groups)}

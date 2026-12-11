@@ -35,6 +35,11 @@
         <option value="zip">ZIP</option>
         <option value="pdf">PDF</option>
       </select>
+      <select id="sort" class="tool-btn" aria-label="Sort">
+        <option value="newest">Newest first</option>
+        <option value="name">Name A–Z</option>
+        <option value="folder">By folder</option>
+      </select>
     </form>
   </div>
   <div class="top-actions">
@@ -45,6 +50,7 @@
 <main>
   <p id="summary" class="summary muted"></p>
   <section id="results" class="grid"></section>
+  <div id="more" class="more" hidden><button type="button" id="moreBtn" class="btn">Show more</button></div>
   <div id="empty" class="empty-state" hidden><h2 id="emptyTitle"></h2><p id="emptyText" class="muted"></p></div>
 </main>
 

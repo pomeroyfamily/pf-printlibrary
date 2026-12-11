@@ -210,39 +210,63 @@ function showModel(g) {
   select(g.files[first], rows[first]);
   $("modelDlg").showModal();
 }
-function render(groups, summary) {
-  const box = $("results");
-  box.replaceChildren(...groups.map(card));
-  $("empty").hidden = groups.length > 0;
-  $("summary").replaceChildren(...summary);
+// ---------- results (a page at a time; more load as you scroll) ----------
+const PAGE = 60;
+let page = null;   // { key, url, offset, total, loading }
+
+function summaryFor(r, q) {
+  const s = [];
+  if (r.corrected) s.push("No exact match: showing results for ", el("b", { text: r.corrected }), ". ");
+  s.push(el("b", { text: (r.total_groups || 0).toLocaleString() }), ` model${r.total_groups === 1 ? "" : "s"} · `,
+    el("b", { text: (r.total_files || 0).toLocaleString() }), ` file${r.total_files === 1 ? "" : "s"}`);
+  return s;
+}
+function updateMore() {
+  const left = page ? page.total - page.offset : 0;
+  $("more").hidden = !(left > 0);
+  $("moreBtn").textContent = `Show more (${left.toLocaleString()} left)`;
+}
+async function loadMore() {
+  if (!page || page.loading || page.offset >= page.total) return;
+  page.loading = true;
+  const key = page.key;
+  try {
+    const r = await api(`${page.url}&offset=${page.offset}&limit=${PAGE}`);
+    if (!page || page.key !== key) return;
+    $("results").append(...r.groups.map(card));
+    page.offset += r.groups.length;
+    if (!r.groups.length) page.offset = page.total;
+  } catch (e) { toast(e.message); }
+  finally { if (page && page.key === key) { page.loading = false; updateMore(); } }
 }
 
 async function runSearch() {
   const q = $("q").value.trim();
-  const family = $("family").value, ext = $("ext").value;
-  const key = JSON.stringify([q, family, ext]);
+  const family = $("family").value, ext = $("ext").value, sort = $("sort").value;
+  const key = JSON.stringify([q, family, ext, sort]);
   lastQuery = key;
-  const params = new URLSearchParams({ q, family, ext });
+  $("sort").hidden = !!q;   // search results are ordered by how well they match
   history.replaceState(null, "", q ? `?${new URLSearchParams({ q })}` : location.pathname);
+  const url = q ? `/api/search?${new URLSearchParams({ q, family, ext })}`
+                : `/api/browse?${new URLSearchParams({ sort, family, ext })}`;
   try {
-    if (!q) {
-      const r = await api("/api/recent");
-      if (lastQuery !== key) return;
+    const r = await api(`${url}&offset=0&limit=${PAGE}`);
+    if (lastQuery !== key) return;
+    page = { key, url, offset: r.groups.length, total: r.total_groups || 0, loading: false };
+    $("results").replaceChildren(...r.groups.map(card));
+    $("empty").hidden = r.groups.length > 0;
+    if (q) {
+      $("emptyTitle").textContent = `Nothing matches “${q}”`;
+      $("emptyText").textContent = "Try part of a word, or check the printer and type filters.";
+    } else if (family || ext) {
+      $("emptyTitle").textContent = "No models match these filters";
+      $("emptyText").textContent = "Try All printers / All types.";
+    } else {
       $("emptyTitle").textContent = "Nothing cataloged yet";
       $("emptyText").textContent = "Open Settings (⚙), pick the folders to scan, and press Scan now.";
-      render(r.groups, r.groups.length ? ["Newest models"] : []);
-      return;
     }
-    const r = await api(`/api/search?${params}`);
-    if (lastQuery !== key) return;
-    const s = [];
-    if (r.corrected) s.push("No exact match — showing results for ", el("b", { text: r.corrected }), ". ");
-    s.push(el("b", { text: String(r.total_groups || 0) }), ` model${r.total_groups === 1 ? "" : "s"}, `,
-      el("b", { text: String(r.total_files || 0) }), ` file${r.total_files === 1 ? "" : "s"}`);
-    if ((r.total_groups || 0) > r.groups.length) s.push(` (first ${r.groups.length} shown)`);
-    $("emptyTitle").textContent = `Nothing matches “${q}”`;
-    $("emptyText").textContent = "Try part of a word, or check the printer and type filters.";
-    render(r.groups, s);
+    $("summary").replaceChildren(...(r.groups.length ? summaryFor(r, q) : []));
+    updateMore();
   } catch (e) { toast(e.message); }
 }
 
@@ -420,6 +444,10 @@ function init() {
   $("q").addEventListener("input", () => { clearTimeout(debounce); debounce = setTimeout(runSearch, 250); });
   $("family").addEventListener("change", runSearch);
   $("ext").addEventListener("change", runSearch);
+  $("sort").addEventListener("change", runSearch);
+  $("moreBtn").addEventListener("click", loadMore);
+  new IntersectionObserver((es) => { if (es.some((e) => e.isIntersecting)) loadMore(); },
+    { rootMargin: "800px 0px" }).observe($("more"));
   $("settingsBtn").addEventListener("click", openSettings);
   for (const d of document.querySelectorAll("dialog")) {
     d.addEventListener("click", (e) => { if (e.target === d || e.target.closest("[data-close]")) d.close(); });
@@ -440,7 +468,7 @@ function init() {
     const s = await refreshStatus();
     if (s && s.progress && s.progress.running === false && s.progress.status && !$("q").value.trim()) {
       // a scan just finished while showing "newest": refresh once
-      if (window.__lastScanId !== s.progress.scan_id) { window.__lastScanId = s.progress.scan_id; runSearch(); }
+      if (window.__lastScanId !== s.progress.scan_id) { window.__lastScanId = s.progress.scan_id; if (!page || page.offset <= PAGE) runSearch(); }
     }
   }, 4000);
 }

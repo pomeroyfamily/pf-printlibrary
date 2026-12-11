@@ -263,3 +263,17 @@ def test_folder_of_only_stls_is_one_model(client, library):
     # a folder with a 3MF in it keeps grouping by name
     r = client.get("/api/search", params={"q": "border collie body"}).json()
     assert [g["title"] for g in r["groups"]] == ["Border Collie Body"]
+
+
+def test_browse_pages_through_everything(client, library):
+    for i in range(70):  # 3MFs: a folder of only STLs would be one model
+        make_3mf(library / "Bulk" / f"model_{i:03d}.3mf", "Bambu Lab H2C")
+    scan(client, ["Y:\\"])
+    first = client.get("/api/browse", params={"sort": "name", "limit": 60}).json()
+    total = first["total_groups"]
+    assert len(first["groups"]) == 60 and total > 60
+    rest = client.get("/api/browse", params={"sort": "name", "offset": 60, "limit": 60}).json()
+    keys = [g["key"] for g in first["groups"] + rest["groups"]]
+    assert len(keys) == total and len(set(keys)) == total
+    titles = [g["title"].lower() for g in first["groups"] + rest["groups"]]
+    assert titles == sorted(titles)

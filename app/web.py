@@ -17,7 +17,7 @@ from .db import DEFAULT_SETTINGS, Database
 from .guard import Guard
 from .helper import install_script
 from .scanner import AutoScan, Scanner
-from .search import Vocabulary, file_dict, group_rows, search
+from .search import Vocabulary, browse, file_dict, search
 
 STATIC = Path(__file__).parent / "static"
 
@@ -85,20 +85,19 @@ def create_app(cfg: Config | None = None) -> FastAPI:
 
     # ---- search / browse --------------------------------------------------------------------------------
     @app.get("/api/search")
-    def api_search(q: str = "", family: str | None = None, ext: str | None = None, missing: bool = False):
-        res = search(db, vocab, q, include_missing=missing, family=family or None, ext=ext or None)
+    def api_search(q: str = "", family: str | None = None, ext: str | None = None, missing: bool = False,
+                   offset: int = Query(0, ge=0), limit: int = Query(60, ge=1, le=200)):
+        res = search(db, vocab, q, include_missing=missing, family=family or None, ext=ext or None,
+                     offset=offset, limit=limit)
         res["groups"] = decorate(res["groups"])
         return res
 
-    @app.get("/api/recent")
-    def api_recent(limit: int = Query(40, ge=1, le=200)):
-        # newest models: take the newest files, then group
-        only = "" if db.get_settings().get("show_other_files") else "AND ext IN ('3mf','stl','obj')"
-        rows = db.query(f"SELECT * FROM files WHERE status='ok' {only} ORDER BY first_seen DESC, mtime DESC LIMIT ?",
-                        (limit * 6,))
-        groups = group_rows(db, rows)
-        groups.sort(key=lambda g: -g["newest"])
-        return {"groups": decorate(groups[:limit])}
+    @app.get("/api/browse")
+    def api_browse(sort: str = "newest", family: str | None = None, ext: str | None = None,
+                   offset: int = Query(0, ge=0), limit: int = Query(60, ge=1, le=200)):
+        res = browse(db, sort=sort, family=family or None, ext=ext or None, offset=offset, limit=limit)
+        res["groups"] = decorate(res["groups"])
+        return res
 
     @app.get("/api/files/{fid}")
     def api_file(fid: int):
