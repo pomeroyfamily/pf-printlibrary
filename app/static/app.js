@@ -245,8 +245,11 @@ async function runSearch() {
   const family = $("family").value, ext = $("ext").value, sort = $("sort").value;
   const key = JSON.stringify([q, family, ext, sort]);
   lastQuery = key;
+  if (!q && VIEW !== "models") { refresh(); return; }
   $("sort").hidden = !!q;   // search results are ordered by how well they match
-  history.replaceState(null, "", q ? `?${new URLSearchParams({ q })}` : location.pathname);
+  $("results").hidden = false; $("tree").hidden = true; $("crumbs").hidden = true;
+  for (const id of ["family", "ext"]) $(id).hidden = false;
+  urlState();
   const url = q ? `/api/search?${new URLSearchParams({ q, family, ext })}`
                 : `/api/browse?${new URLSearchParams({ sort, family, ext })}`;
   try {
@@ -420,10 +423,150 @@ async function saveSettings() {
       scan_roots: draftRoots, scan_interval_min: Number($("interval").value || 0), slicer_for_family: slicer,
       show_other_files: $("showOther").checked }) })) };
     syncTypeFilter();
+    refresh();
     $("saveMsg").textContent = "Saved.";
-    runSearch();
     return true;
   } catch (e) { $("saveMsg").textContent = e.message; return false; }
+}
+
+// ---------- views: Models (cards per model) · Folders (drill-down cards) · List (tree) ----------
+let VIEW = localStorage.getItem("pl.view") || "models";
+let folderPath = "";
+
+function setView(v, { path = null, keepSearch = false } = {}) {
+  VIEW = v;
+  try { localStorage.setItem("pl.view", v); } catch { /* private mode */ }
+  for (const b of $("viewSeg").querySelectorAll("button")) b.setAttribute("aria-pressed", String(b.dataset.view === v));
+  if (v !== "models" && !keepSearch) $("q").value = "";
+  if (path !== null) folderPath = path;
+  refresh();
+}
+function refresh() {
+  const models = VIEW === "models" || !!$("q").value.trim();
+  for (const id of ["family", "ext"]) $(id).hidden = !models;
+  $("sort").hidden = !models || !!$("q").value.trim();
+  $("crumbs").hidden = VIEW !== "folders" || models;
+  $("tree").hidden = VIEW !== "list" || models;
+  $("results").hidden = VIEW === "list" && !models;
+  $("summary").hidden = false;
+  if (models) { runSearch(); return; }
+  page = null; updateMore();
+  $("empty").hidden = true;
+  if (VIEW === "folders") showFolder(folderPath);
+  else showTree();
+}
+function urlState() {
+  const p = new URLSearchParams();
+  const q = $("q").value.trim();
+  if (q) p.set("q", q);
+  if (!q && VIEW !== "models") p.set("view", VIEW);
+  if (!q && VIEW === "folders" && folderPath) p.set("path", folderPath);
+  history.replaceState(null, "", p.toString() ? `?${p}` : location.pathname);
+}
+const countText = (f) => [f.folders ? `${f.folders} folder${f.folders > 1 ? "s" : ""}` : null,
+  `${f.files.toLocaleString()} file${f.files === 1 ? "" : "s"}`].filter(Boolean).join(" · ");
+
+function folderCard(f) {
+  return el("article", { class: "card folder-card", tabindex: "0", role: "button", "aria-label": `Open folder ${f.name}`,
+    onclick: () => showFolder(f.path),
+    onkeydown: (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); showFolder(f.path); } } },
+    el("div", { class: "cover folder-pic" }, el("img", { src: "/static/folder.svg", alt: "" })),
+    el("div", { class: "card-name" }, el("h3", { text: f.name }),
+      el("p", { class: "count", text: countText(f) })));
+}
+function fileCard(f) {
+  const v = viewer("cover", { lazy: true });
+  v.set(plateImages(f));
+  const meta = [f.ext.toUpperCase()];
+  if (f.ext === "3mf" && f.plates) meta.push(`${f.plates} plate${f.plates > 1 ? "s" : ""}`);
+  meta.push(fmtSize(f.size));
+  return el("article", { class: "card file-card", "data-kind": f.ext === "3mf" ? "3mf" : "other", tabindex: "0", role: "button",
+    "aria-label": `${f.name}: details`, onclick: () => showFile(f.id),
+    onkeydown: (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); showFile(f.id); } } },
+    v,
+    el("div", { class: "card-name" }, el("h3", { text: f.name }),
+      f.ext === "3mf" ? el("div", { class: "chips" }, famBadge(f.printer_family, f.printer_source === "name")) : null,
+      el("p", { class: "count", text: meta.join(" · ") })));
+}
+async function showFolder(path) {
+  folderPath = path || "";
+  urlState();
+  let r;
+  try { r = await api(`/api/tree?${new URLSearchParams({ path: folderPath })}`); }
+  catch (e) { toast(e.message); if (folderPath) return showFolder(""); return; }
+  if (VIEW !== "folders" || $("q").value.trim()) return;
+  const crumbs = [el("button", { type: "button", text: "Library", onclick: () => showFolder("") })];
+  for (const c of r.crumbs) {
+    crumbs.push(el("span", { class: "sep", text: "›" }), el("button", { type: "button", text: c.name, title: c.pc_path || c.path,
+      onclick: () => showFolder(c.path) }));
+  }
+  $("crumbs").replaceChildren(...crumbs);
+  $("results").replaceChildren(...r.folders.map(folderCard), ...r.files.map(fileCard));
+  const nf = r.files.length, nd = r.folders.length;
+  $("summary").replaceChildren(...(folderPath
+    ? [el("b", { text: String(nd) }), ` folder${nd === 1 ? "" : "s"} · `, el("b", { text: String(nf) }), ` file${nf === 1 ? "" : "s"} here`]
+    : [nd ? "Scan folders" : ""]));
+  $("empty").hidden = nd + nf > 0;
+  $("emptyTitle").textContent = folderPath ? "Nothing here" : "Nothing cataloged yet";
+  $("emptyText").textContent = folderPath ? "" : "Open Settings (⚙), pick the folders to scan, and press Scan now.";
+  window.scrollTo(0, 0);
+}
+
+// ---------- List view: folders you can open in place ----------
+function treeFolderRow(f) {
+  const kids = el("ul", { hidden: true });
+  const caret = el("button", { type: "button", class: "caret", "aria-expanded": "false", "aria-label": `Open ${f.name}`, text: "▶" });
+  let loaded = false;
+  const toggle = async () => {
+    const open = caret.getAttribute("aria-expanded") !== "true";
+    caret.setAttribute("aria-expanded", String(open));
+    kids.hidden = !open;
+    if (open && !loaded) {
+      loaded = true;
+      kids.replaceChildren(el("li", { class: "loading", text: "Loading…" }));
+      try {
+        const r = await api(`/api/tree?${new URLSearchParams({ path: f.path })}`);
+        kids.replaceChildren(...r.folders.map(treeFolderRow), ...r.files.map(treeFileRow));
+        if (!r.folders.length && !r.files.length) kids.replaceChildren(el("li", { class: "loading", text: "Empty" }));
+      } catch (e) { loaded = false; kids.replaceChildren(el("li", { class: "loading", text: e.message })); }
+    }
+  };
+  caret.addEventListener("click", (e) => { e.stopPropagation(); toggle(); });
+  const row = el("div", { class: "trow", onclick: toggle },
+    caret, el("img", { class: "tpic icon", src: "/static/folder.svg", alt: "" }),
+    el("span", { class: "tname" }, el("b", { text: f.name }), el("span", { text: countText(f) })),
+    el("span", { class: "acts" }));
+  const li = el("li", {}, row, kids);
+  li.expand = toggle;
+  return li;
+}
+function treeFileRow(f) {
+  const pics = plateImages(f);
+  const pic = pics.length ? el("img", { class: "tpic", src: `/api/thumbs/${pics[0].thumb}`, alt: "", loading: "lazy" })
+                          : el("span", { class: "tpic" });
+  const row = fileRow(f);  // reuse buttons from the file rows
+  const acts = row.querySelector(".acts");
+  const meta = el("span", {},
+    el("span", { class: `ext e${f.ext}`, text: f.ext.toUpperCase() }),
+    f.ext === "3mf" ? famBadge(f.printer_family, f.printer_source === "name") : null,
+    el("span", { text: [f.ext === "3mf" && f.plates ? `${f.plates} plate${f.plates > 1 ? "s" : ""}` : null, fmtSize(f.size)].filter(Boolean).join(" · ") }));
+  return el("li", {}, el("div", { class: "trow" },
+    el("span"), pic,
+    el("span", { class: "tname" }, el("b", { text: f.name, title: `${f.name}: details`, onclick: () => showFile(f.id) }), meta),
+    acts));
+}
+async function showTree() {
+  urlState();
+  let r;
+  try { r = await api("/api/tree"); } catch (e) { toast(e.message); return; }
+  if (VIEW !== "list" || $("q").value.trim()) return;
+  const rows = r.folders.map(treeFolderRow);
+  $("tree").replaceChildren(...rows);
+  $("summary").replaceChildren(rows.length ? "Scan folders" : "");
+  $("empty").hidden = rows.length > 0;
+  $("emptyTitle").textContent = "Nothing cataloged yet";
+  $("emptyText").textContent = "Open Settings (⚙), pick the folders to scan, and press Scan now.";
+  if (rows.length === 1) rows[0].expand();
 }
 
 // file-type filter: only 3MF / STL / OBJ unless other files are shown
@@ -438,8 +581,16 @@ function syncTypeFilter() {
 // ---------- wire up ----------
 let debounce;
 function init() {
-  const q = new URLSearchParams(location.search).get("q");
+  const sp = new URLSearchParams(location.search);
+  const q = sp.get("q");
   if (q) $("q").value = q;
+  if (sp.get("view")) VIEW = sp.get("view");
+  if (sp.get("path")) folderPath = sp.get("path");
+  if (!["models", "folders", "list"].includes(VIEW)) VIEW = "models";
+  for (const b of $("viewSeg").querySelectorAll("button")) {
+    b.setAttribute("aria-pressed", String(b.dataset.view === VIEW));
+    b.addEventListener("click", () => setView(b.dataset.view, { path: b.dataset.view === "folders" ? folderPath : null }));
+  }
   $("searchForm").addEventListener("submit", (e) => { e.preventDefault(); runSearch(); });
   $("q").addEventListener("input", () => { clearTimeout(debounce); debounce = setTimeout(runSearch, 250); });
   $("family").addEventListener("change", runSearch);
@@ -462,13 +613,13 @@ function init() {
   $("scanStop").addEventListener("click", async () => { await api("/api/scan/stop", { method: "POST" }); toast("Stopping…"); });
 
   for (const fam of ["Bambu", "Elegoo", "Snapmaker", "Flashforge", "Anycubic"]) $("family").append(el("option", { value: fam, text: fam }));
-  api("/api/settings").then((s) => { SETTINGS = s; syncTypeFilter(); runSearch(); }).catch((e) => toast(e.message));
+  api("/api/settings").then((s) => { SETTINGS = s; syncTypeFilter(); refresh(); }).catch((e) => toast(e.message));
   refreshStatus();
   setInterval(async () => {
     const s = await refreshStatus();
     if (s && s.progress && s.progress.running === false && s.progress.status && !$("q").value.trim()) {
       // a scan just finished while showing "newest": refresh once
-      if (window.__lastScanId !== s.progress.scan_id) { window.__lastScanId = s.progress.scan_id; if (!page || page.offset <= PAGE) runSearch(); }
+      if (window.__lastScanId !== s.progress.scan_id) { window.__lastScanId = s.progress.scan_id; if (VIEW !== "models" || !page || page.offset <= PAGE) refresh(); }
     }
   }, 4000);
 }

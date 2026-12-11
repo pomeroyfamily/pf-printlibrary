@@ -277,3 +277,19 @@ def test_browse_pages_through_everything(client, library):
     assert len(keys) == total and len(set(keys)) == total
     titles = [g["title"].lower() for g in first["groups"] + rest["groups"]]
     assert titles == sorted(titles)
+
+
+def test_folder_tree_drills_down(client, library):
+    scan(client, ["Y:\\3DPrint"])
+    top = client.get("/api/tree").json()
+    assert [f["name"] for f in top["folders"]] == ["3DPrint"] and top["folders"][0]["files"] == 13
+    lvl1 = client.get("/api/tree", params={"path": top["folders"][0]["path"]}).json()
+    assert [f["name"] for f in lvl1["folders"]] == ["Dump", "Patreon"]
+    assert [c["name"] for c in lvl1["crumbs"]] == ["3DPrint"]
+    patreon = next(f for f in lvl1["folders"] if f["name"] == "Patreon")
+    assert patreon["files"] == 5 and patreon["folders"] == 1
+    deep = client.get("/api/tree", params={"path": patreon["path"] + "/Some Designer/2026-07"}).json()
+    assert [c["name"] for c in deep["crumbs"]] == ["3DPrint", "Patreon", "Some Designer", "2026-07"]
+    assert len(deep["files"]) == 5 and deep["folders"] == []
+    assert deep["files"][0]["pc_path"].startswith("Y:\\3DPrint\\Patreon\\Some Designer\\2026-07\\")
+    assert client.get("/api/tree", params={"path": "/etc"}).status_code == 404

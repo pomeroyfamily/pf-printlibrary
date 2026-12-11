@@ -78,6 +78,17 @@ a { color: var(--printing); }
 select.tool-btn { min-height: 38px; }
 .tool-btn:hover { border-color: var(--muted); }
 
+/* ------------------------------------------------------------------ view switch + breadcrumbs (as PF) */
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: var(--surface); }
+.seg button { border: 0; background: transparent; padding: 8px 12px; font-weight: 600; cursor: pointer; color: var(--muted); min-height: 38px; }
+.seg button + button { border-left: 1px solid var(--line); }
+.seg button[aria-pressed="true"] { background: var(--ink); color: var(--surface); }
+.crumbs { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 4px; margin: 0 0 10px; font-size: 15px; color: var(--muted); }
+.crumbs button { border: 0; background: transparent; padding: 3px 6px; border-radius: 6px; cursor: pointer; color: var(--ink); font: inherit; }
+.crumbs button:hover { background: var(--surface-2); }
+.crumbs button:last-child { font-weight: 700; }
+.crumbs .sep { color: var(--muted); }
+
 /* ------------------------------------------------------------------ buttons */
 .btn {
   border: 1px solid var(--line); background: var(--surface); border-radius: 8px;
@@ -177,6 +188,34 @@ main { padding: 0 24px 32px; }
 .file .acts { grid-area: acts; display: flex; gap: 4px; }
 .file.missing { opacity: .55; }
 .file.missing .fname { text-decoration: line-through; }
+
+/* folder cards */
+.card.folder-card { --state: var(--track); }
+.cover.folder-pic img { width: 46%; height: 46%; object-fit: contain; }
+.card.file-card h3 { font-size: 15px; overflow-wrap: anywhere; }
+
+/* list view */
+.tree, .tree ul { list-style: none; margin: 0; padding: 0; }
+.tree ul { padding-left: 22px; border-left: 1px solid var(--line); margin-left: 15px; }
+.tree { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 6px; }
+.trow {
+  display: grid; grid-template-columns: 22px 40px minmax(0, 1fr) auto; align-items: center; gap: 10px;
+  padding: 4px 6px; border-radius: 8px; min-height: 48px;
+}
+.trow:hover { background: var(--surface-2); }
+.trow .caret { border: 0; background: transparent; color: var(--muted); cursor: pointer; width: 22px; height: 22px; font-size: 13px; padding: 0; }
+.trow .caret[aria-expanded="true"] { transform: rotate(90deg); }
+.trow .tpic { width: 40px; height: 40px; border-radius: 6px; background: var(--surface-2); object-fit: contain; display: block; }
+.trow .tpic.icon { background: transparent; padding: 4px; }
+.trow .tname { min-width: 0; display: grid; gap: 1px; }
+.trow .tname b { font-weight: 600; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+.trow .tname b:hover { text-decoration: underline; }
+.trow .tname span { font-size: 12px; color: var(--muted); display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.trow .acts { display: flex; gap: 4px; }
+.trow .ext { font-family: var(--font-num); font-size: 11px; font-weight: 700; color: var(--muted); border: 1px solid var(--line);
+  border-radius: 5px; padding: 0 5px; background: var(--surface); }
+.trow .ext.e3mf { color: var(--printing); }
+.tree .loading { padding: 8px 40px; color: var(--muted); font-size: 13px; }
 
 .more { display: flex; justify-content: center; padding: 20px 0 8px; }
 .empty-state { max-width: 420px; margin: 10vh auto; text-align: center; display: grid; gap: 10px; justify-items: center; }

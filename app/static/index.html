@@ -23,6 +23,11 @@
     <h1>Print Library</h1>
     <form id="searchForm" class="tools" role="search" autocomplete="off">
       <input id="q" class="search" type="search" placeholder="Search: part of a name, a designer, a folder…" aria-label="Search" autofocus>
+      <div class="seg" id="viewSeg" role="group" aria-label="View">
+        <button type="button" data-view="models" aria-pressed="true">Models</button>
+        <button type="button" data-view="folders" aria-pressed="false">Folders</button>
+        <button type="button" data-view="list" aria-pressed="false">List</button>
+      </div>
       <select id="family" class="tool-btn" aria-label="Printer">
         <option value="">All printers</option>
       </select>
@@ -48,7 +53,9 @@
 </header>
 
 <main>
+  <nav id="crumbs" class="crumbs" aria-label="Folder path" hidden></nav>
   <p id="summary" class="summary muted"></p>
+  <ul id="tree" class="tree" hidden></ul>
   <section id="results" class="grid"></section>
   <div id="more" class="more" hidden><button type="button" id="moreBtn" class="btn">Show more</button></div>
   <div id="empty" class="empty-state" hidden><h2 id="emptyTitle"></h2><p id="emptyText" class="muted"></p></div>

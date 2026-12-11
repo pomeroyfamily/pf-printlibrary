@@ -18,6 +18,7 @@ from .guard import Guard
 from .helper import install_script
 from .scanner import AutoScan, Scanner
 from .search import Vocabulary, browse, file_dict, search
+from . import tree
 
 STATIC = Path(__file__).parent / "static"
 
@@ -97,6 +98,21 @@ def create_app(cfg: Config | None = None) -> FastAPI:
                    offset: int = Query(0, ge=0), limit: int = Query(60, ge=1, le=200)):
         res = browse(db, sort=sort, family=family or None, ext=ext or None, offset=offset, limit=limit)
         res["groups"] = decorate(res["groups"])
+        return res
+
+    @app.get("/api/tree")
+    def api_tree(path: str = ""):
+        try:
+            res = tree.folder(db, path)
+        except KeyError:
+            raise HTTPException(404, "Not a cataloged folder")
+        res["pc_path"] = cfg.to_pc(path) if path else None
+        for c in res["crumbs"]:
+            c["pc_path"] = cfg.to_pc(c["path"])
+        for f in res["folders"]:
+            f["pc_path"] = cfg.to_pc(f["path"])
+        for f in res["files"]:
+            decorate_file(f)
         return res
 
     @app.get("/api/files/{fid}")
