@@ -13,7 +13,8 @@ import logging
 import os
 import threading
 import time
-from concurrent.futures import ThreadPoolExecutor
+import multiprocessing
+from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, wait
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -55,6 +56,75 @@ class Processed:
     thumb: str | None = None
     thumbs: list | None = None
     error: str | None = None
+
+
+# ---------------------------------------------------------------------------------------------------------
+# Reading a file (hash, 3MF metadata, pictures, STL drawing) runs in separate worker processes: drawing an STL is
+# CPU-heavy Python, and in the web server's own process it would slow every page while a scan runs.
+# ---------------------------------------------------------------------------------------------------------
+def _worker_init() -> None:
+    try:
+        os.nice(10)  # scanning yields to everything else on the NAS
+    except (AttributeError, OSError):
+        pass
+
+
+def store_thumb(thumbs_dir: Path, png: bytes) -> str | None:
+    key = hashlib.blake2b(png, digest_size=16).hexdigest() + "-512.webp"
+    dest = thumbs_dir / key
+    if not dest.exists():
+        try:
+            tmp = dest.with_name(f"{dest.name}.{os.getpid()}.tmp")
+            tmp.write_bytes(make_thumb(png))
+            tmp.replace(dest)
+        except Exception as e:
+            log.warning("thumbnail failed: %s", e)
+            return None
+    return key
+
+
+def process_file(f: Found, thumbs_dir: Path) -> Processed:
+    res = Processed(f)
+    try:
+        res.hash = f.known_hash or file_hash(f.path)
+        ext = f.path.rsplit(".", 1)[-1].lower()
+        if ext == "3mf":
+            info = read_3mf(f.path)
+            res.meta = {
+                "printer_model": info.printer_model, "application": info.application,
+                "designer": info.designer, "designer_id": info.designer_id, "title": info.title,
+                "plates": info.plates, "colors": info.colors, "source_files": info.source_files,
+                "process": info.process,
+            }
+            if info.thumbnail:
+                res.thumb = store_thumb(thumbs_dir, info.thumbnail)
+            res.thumbs = [{"kind": "plate", "n": n, "thumb": t}
+                          for n, png in info.plate_images if (t := store_thumb(thumbs_dir, png))]
+            if not res.thumbs and res.thumb:
+                res.thumbs = [{"kind": "plate", "n": 1, "thumb": res.thumb}]
+            have = {t["thumb"] for t in res.thumbs}
+            k = 0
+            for png in info.project_images:
+                t = store_thumb(thumbs_dir, png)
+                if t and t not in have:  # Bambu's cover is often plate 1 again
+                    have.add(t)
+                    k += 1
+                    res.thumbs.append({"kind": "photo", "n": k, "thumb": t})
+            if not res.thumb and res.thumbs:
+                res.thumb = res.thumbs[0]["thumb"]
+        elif ext in ("stl", "obj"):
+            # no picture inside: draw one. A model that can't be drawn is still cataloged.
+            try:
+                t = store_thumb(thumbs_dir, render_file(f.path))
+            except Exception as e:
+                log.warning("could not draw %s: %s", f.path, e)
+                t = None
+            if t:
+                res.thumb = t
+                res.thumbs = [{"kind": "render", "n": 1, "thumb": t}]
+    except Exception as e:  # a broken file must not stop the scan
+        res.error = f"{type(e).__name__}: {e}"
+    return res
 
 
 class Scanner:
@@ -174,76 +244,41 @@ class Scanner:
                 todo.append(f)
         self._touch(touch, started)
 
-        with ThreadPoolExecutor(max_workers=self.workers) as pool:
-            for res in pool.map(self._process, todo):
-                if self._stop.is_set():
+        if not todo:
+            return
+        # spawn (not fork): the web server has threads running, and forking a threaded process is unsafe
+        ctx = multiprocessing.get_context("spawn")
+        with ProcessPoolExecutor(max_workers=self.workers, mp_context=ctx, initializer=_worker_init) as pool:
+            pending: dict = {}
+            it = iter(todo)
+            while True:
+                while not self._stop.is_set() and len(pending) < self.workers * 2:
+                    f = next(it, None)
+                    if f is None:
+                        break
+                    pending[pool.submit(process_file, f, self.thumbs_dir)] = f
+                if not pending:
                     break
-                self._save(res, is_new=res.found.path not in known)
+                done, _ = wait(pending, return_when=FIRST_COMPLETED)
+                for fut in done:
+                    f = pending.pop(fut)
+                    self.progress["current"] = f.path
+                    try:
+                        res = fut.result()
+                    except Exception as e:  # worker died (e.g. out of memory on a huge mesh)
+                        res = Processed(f, error=f"{type(e).__name__}: {e}")
+                    if not self._stop.is_set():
+                        self._save(res, is_new=f.path not in known)
+                if self._stop.is_set():
+                    for fut in pending:
+                        fut.cancel()
+                    break
 
     def _touch(self, paths: list[str], when: float) -> None:
         if not paths:
             return
         with self.db.transaction():
             self.db.conn.executemany("UPDATE files SET last_seen=? WHERE path=?", [(when, p) for p in paths])
-
-    def _process(self, f: Found) -> Processed:
-        if self._stop.is_set():
-            return Processed(f, error="stopped")
-        self.progress["current"] = f.path
-        res = Processed(f)
-        try:
-            res.hash = f.known_hash or file_hash(f.path)
-            ext = f.path.rsplit(".", 1)[-1].lower()
-            if ext == "3mf":
-                info = read_3mf(f.path)
-                res.meta = {
-                    "printer_model": info.printer_model, "application": info.application,
-                    "designer": info.designer, "designer_id": info.designer_id, "title": info.title,
-                    "plates": info.plates, "colors": info.colors, "source_files": info.source_files,
-                    "process": info.process,
-                }
-                if info.thumbnail:
-                    res.thumb = self._store_thumb(info.thumbnail)
-                res.thumbs = [{"kind": "plate", "n": n, "thumb": t}
-                              for n, png in info.plate_images if (t := self._store_thumb(png))]
-                if not res.thumbs and res.thumb:
-                    res.thumbs = [{"kind": "plate", "n": 1, "thumb": res.thumb}]
-                have = {t["thumb"] for t in res.thumbs}
-                k = 0
-                for png in info.project_images:
-                    t = self._store_thumb(png)
-                    if t and t not in have:  # Bambu's cover is often plate 1 again
-                        have.add(t)
-                        k += 1
-                        res.thumbs.append({"kind": "photo", "n": k, "thumb": t})
-                if not res.thumb and res.thumbs:
-                    res.thumb = res.thumbs[0]["thumb"]
-            elif ext in ("stl", "obj"):
-                # no picture inside: draw one. A model that can't be drawn is still cataloged.
-                try:
-                    t = self._store_thumb(render_file(f.path))
-                except Exception as e:
-                    log.warning("could not draw %s: %s", f.path, e)
-                    t = None
-                if t:
-                    res.thumb = t
-                    res.thumbs = [{"kind": "render", "n": 1, "thumb": t}]
-        except Exception as e:  # a broken file must not stop the scan
-            res.error = f"{type(e).__name__}: {e}"
-        return res
-
-    def _store_thumb(self, png: bytes) -> str | None:
-        key = hashlib.blake2b(png, digest_size=16).hexdigest() + "-512.webp"
-        dest = self.thumbs_dir / key
-        if not dest.exists():
-            try:
-                tmp = dest.with_suffix(".tmp")
-                tmp.write_bytes(make_thumb(png))
-                tmp.replace(dest)
-            except Exception as e:
-                log.warning("thumbnail failed: %s", e)
-                return None
-        return key
 
     def _save(self, r: Processed, is_new: bool) -> None:
         f = r.found

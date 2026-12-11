@@ -311,7 +311,7 @@ async function showFile(id) {
   acts.append(el("a", { class: "btn", href: `/api/files/${f.id}/download`, download: f.name, text: "Download" }));
 
   const body = [];
-  if (plateImages(f).length) { const v = viewer("cover big"); v.set(plateImages(f)); body.push(v); }
+  if (plateImages(f).length) { const v = viewer("cover big"); v.set(plateImages(f)); body.push(el("div", { class: "sec" }, v)); }
   body.push(acts, dl);
   if (f.copies_at.length) {
     body.push(el("section", { class: "sec" },
