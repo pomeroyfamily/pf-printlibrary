@@ -79,6 +79,8 @@ DEFAULT_SETTINGS: dict[str, Any] = {
         "Flashforge": "Orca-Flashforge",
         "Anycubic": "AnycubicSlicer",
     },
+    # show files other than 3MF / STL / OBJ (zip, pdf, step...) in search results
+    "show_other_files": False,
     # file types to catalog (zip and pdf: by name only, never opened)
     "extensions": ["3mf", "stl", "obj", "step", "stp", "zip", "pdf"],
 }

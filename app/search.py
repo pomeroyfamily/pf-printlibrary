@@ -19,6 +19,22 @@ from . import names
 from .db import Database
 
 MAX_GROUPS = 200
+MODEL_EXTS = ("3mf", "stl", "obj")
+MESH_EXTS = ("stl", "obj")
+FOLDER_GROUP = "\x00folder"   # group key for "the whole folder is one model"
+
+
+def stl_only_folders(db: Database, folders: set[tuple]) -> set[tuple]:
+    """(root, folder) pairs whose cataloged models are all STL/OBJ (at least two, no 3MF)."""
+    out = set()
+    for root, folder in folders:
+        exts = {r["ext"]: r["n"] for r in db.query(
+            "SELECT ext, count(*) AS n FROM files WHERE root=? AND folder=? AND status='ok' GROUP BY ext",
+            (root, folder))}
+        meshes = sum(n for e, n in exts.items() if e in MESH_EXTS)
+        if meshes >= 2 and not exts.get("3mf"):
+            out.add((root, folder))
+    return out
 
 
 @dataclass
@@ -108,6 +124,8 @@ def search(db: Database, vocab: Vocabulary, q: str, *, include_missing: bool = F
         rows = [r for r in rows if (r["printer_family"] or "").lower() == family.lower()]
     if ext:
         rows = [r for r in rows if r["ext"] == ext.lower()]
+    if not db.get_settings().get("show_other_files"):
+        rows = [r for r in rows if r["ext"] in MODEL_EXTS]
 
     groups = group_rows(db, rows, tier, qwords)
     groups.sort(key=lambda g: (g["tier"], -g["name_hit"], 0 if g["thumb"] else 1, -g["newest"]))
@@ -118,10 +136,30 @@ def search(db: Database, vocab: Vocabulary, q: str, *, include_missing: bool = F
 
 def group_rows(db: Database, rows, tier: dict[int, int] | None = None,
                qwords: list[str] | None = None) -> list[dict]:
-    """Files with the same cleaned-up name in the same folder are one model."""
+    """Files with the same cleaned-up name in the same folder are one model. A folder (not a scan folder itself)
+    holding only STL/OBJ models and no 3MF is one model: all its parts together, named after the folder."""
+    show_other = bool(db.get_settings().get("show_other_files"))
+    stl_folders = stl_only_folders(db, {(r["root"], r["folder"]) for r in rows if r["folder"]})
     by_key: dict[tuple, list] = {}
+    seen_ids: set[int] = set()
     for r in rows:
+        if (r["root"], r["folder"]) in stl_folders:
+            continue
         by_key.setdefault((r["root"], r["folder"], r["stem"]), []).append(r)
+        seen_ids.add(r["id"])
+    folder_tier: dict[tuple, int] = {}
+    for r in rows:
+        k = (r["root"], r["folder"])
+        if k in stl_folders:
+            folder_tier[k] = min(folder_tier.get(k, 2), (tier or {}).get(r["id"], 2))
+    for (root, folder) in folder_tier:
+        statuses = "('ok','missing')" if any(r["status"] == "missing" for r in rows) else "('ok')"
+        members = db.query(f"SELECT * FROM files WHERE root=? AND folder=? AND status IN {statuses}", (root, folder))
+        members = [m for m in members if show_other or m["ext"] in MODEL_EXTS]
+        by_key[(root, folder, FOLDER_GROUP)] = members
+        if tier is not None:
+            for m in members:
+                tier.setdefault(m["id"], folder_tier[(root, folder)])
 
     # duplicate counts across the whole catalog (same content anywhere)
     hashes = {r["hash"] for r in rows if r["hash"]}
@@ -135,22 +173,25 @@ def group_rows(db: Database, rows, tier: dict[int, int] | None = None,
 
     out = []
     for (root, folder, stem), rs in by_key.items():
+        if not rs:
+            continue
         rs.sort(key=lambda r: (0 if r["ext"] == "3mf" else 1, r["printer_family"] or "~", r["name"].lower()))
         thumb = next((r["thumb"] for r in rs if r["thumb"]), None)
         # every plate picture across the model's files; converted copies share pictures, so show each once
         images, seen = [], set()
         for r in rs:
-            for plate, name in json.loads(r["thumbs"] or "[]") or ([[1, r["thumb"]]] if r["thumb"] else []):
-                if name and name not in seen:
-                    seen.add(name)
-                    images.append({"thumb": name, "plate": plate, "file": r["name"],
-                                   "family": r["printer_family"]})
+            for im in pictures(r):
+                if im["thumb"] not in seen:
+                    seen.add(im["thumb"])
+                    images.append({**im, "file": r["name"], "family": r["printer_family"]})
         t = min((tier or {}).get(r["id"], 2) for r in rs)
         # a match in the file name beats a match only in the folder name
         name_hit = int(bool(qwords) and any(all(w in names.search_text(r["name"]) for w in qwords) for r in rs))
         out.append({
-            "key": f"{root}|{folder}|{stem}",
-            "title": names.pretty(stem) or rs[0]["name"],
+            "key": f"{root}|{folder}|{'*' if stem == FOLDER_GROUP else stem}",
+            "title": (names.pretty(" ".join(names.words(folder.rsplit("/", 1)[-1]))) if stem == FOLDER_GROUP
+                      else names.pretty(stem)) or rs[0]["name"],
+            "folder_group": stem == FOLDER_GROUP,
             "root": root,
             "folder": folder,
             "thumb": thumb,
@@ -163,6 +204,19 @@ def group_rows(db: Database, rows, tier: dict[int, int] | None = None,
             "designer_id": next((r["designer_id"] for r in rs if r["designer_id"]), None),
             "files": [file_dict(r, dup.get(r["hash"], 1)) for r in rs],
         })
+    return out
+
+
+def pictures(r) -> list[dict]:
+    """[{kind: plate|photo, n, thumb}] for a file row (also reads the older [[plate, thumb]] form)."""
+    out = []
+    for it in json.loads(r["thumbs"] or "[]"):
+        if isinstance(it, dict) and it.get("thumb"):
+            out.append({"kind": it.get("kind", "plate"), "n": it.get("n", 1), "thumb": it["thumb"]})
+        elif isinstance(it, list) and len(it) == 2 and it[1]:
+            out.append({"kind": "plate", "n": it[0], "thumb": it[1]})
+    if not out and r["thumb"]:
+        out.append({"kind": "plate", "n": 1, "thumb": r["thumb"]})
     return out
 
 
@@ -185,6 +239,6 @@ def file_dict(r, copies: int = 1) -> dict:
         "source_files": json.loads(r["source_files"] or "[]"),
         "process": r["process"],
         "thumb": r["thumb"],
-        "thumbs": [{"plate": p, "thumb": t} for p, t in json.loads(r["thumbs"] or "[]")],
+        "thumbs": pictures(r),
         "copies": copies,
     }

@@ -199,7 +199,7 @@ def test_every_plate_picture_is_kept(client, library):
     scan(client, ["Y:\\"])
     r = client.get("/api/search", params={"q": "myers"}).json()
     f = next(f for g in r["groups"] for f in g["files"] if f["ext"] == "3mf")
-    assert [t["plate"] for t in f["thumbs"]] == [1, 2, 3]
+    assert [(t["kind"], t["n"]) for t in f["thumbs"]] == [("plate", 1), ("plate", 2), ("plate", 3)]
     assert len({t["thumb"] for t in f["thumbs"]}) == 3
     for t in f["thumbs"]:
         assert client.get(f"/api/thumbs/{t['thumb']}").status_code == 200
@@ -216,3 +216,50 @@ def test_older_catalog_rows_are_read_again_without_rehash(client, library):
     assert len(f["thumbs"]) == 3
     s = scan(client, ["Y:\\"])
     assert s["scans"][0]["changed"] == 0
+
+
+def test_stl_gets_a_drawn_picture(client, library):
+    scan(client, ["Y:\\"])
+    r = client.get("/api/search", params={"q": "raccoon"}).json()
+    f = r["groups"][0]["files"][0]
+    assert f["thumbs"] and f["thumbs"][0]["kind"] == "render"
+    img = client.get(f"/api/thumbs/{f['thumbs'][0]['thumb']}")
+    assert img.status_code == 200 and img.content[:4] == b"RIFF"
+
+
+def test_other_files_hidden_unless_turned_on(client, library):
+    (library / "3DPrint" / "Dump" / "raccoon_instructions.pdf").write_bytes(b"%PDF-1.4 test")
+    scan(client, ["Y:\\"])
+    names = lambda: sorted(f["name"] for g in client.get("/api/search", params={"q": "raccoon"}).json()["groups"]
+                           for f in g["files"])
+    assert names() == ["something_something_raccoon.stl"]
+    client.put("/api/settings", json={"show_other_files": True})
+    assert names() == ["raccoon_instructions.pdf", "something_something_raccoon.stl"]
+
+
+def test_render_reads_ascii_stl_and_obj(tmp_path):
+    from app.render import render_file
+    a = tmp_path / "a.stl"
+    a.write_text("solid t\n facet normal 0 0 1\n  outer loop\n   vertex 0 0 0\n   vertex 1 0 0\n   vertex 0 1 0\n"
+                 "  endloop\n endfacet\nendsolid t\n")
+    o = tmp_path / "b.obj"
+    o.write_text("v 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 1\nf 1 2 3 4\n")
+    for p in (a, o):
+        assert render_file(str(p))[:4] == b"\x89PNG"
+
+
+def test_folder_of_only_stls_is_one_model(client, library):
+    parts = library / "3DPrint" / "Patreon" / "Some Designer" / "Dragon Bust"
+    from .conftest import make_stl
+    make_stl(parts / "Head.stl", 1)
+    make_stl(parts / "Jaw.stl", 2)
+    make_stl(parts / "Base_v2.stl", 3)
+    scan(client, ["Y:\\"])
+    r = client.get("/api/search", params={"q": "jaw"}).json()
+    assert len(r["groups"]) == 1
+    g = r["groups"][0]
+    assert g["title"] == "Dragon Bust" and g["folder_group"]
+    assert sorted(f["name"] for f in g["files"]) == ["Base_v2.stl", "Head.stl", "Jaw.stl"]
+    # a folder with a 3MF in it keeps grouping by name
+    r = client.get("/api/search", params={"q": "border collie body"}).json()
+    assert [g["title"] for g in r["groups"]] == ["Border Collie Body"]

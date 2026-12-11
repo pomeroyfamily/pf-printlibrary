@@ -101,13 +101,12 @@ function fileRow(f, onSelect) {
   const meta = [];
   if (f.ext === "3mf" && f.plates) meta.push(`${f.plates} plate${f.plates > 1 ? "s" : ""}`);
   meta.push(fmtSize(f.size));
-  acts.append(el("button", { type: "button", class: "btn sm", title: "File details and all Open options", "aria-label": `View ${f.name}`,
-    text: "View", onclick: (e) => { e.stopPropagation(); showFile(f.id); } }));
   for (const b of acts.querySelectorAll("button")) b.addEventListener("click", (e) => e.stopPropagation());
   const li = el("li", { class: `file${f.status === "missing" ? " missing" : ""}${onSelect ? " selectable" : ""}`,
       onclick: onSelect ? () => onSelect(f, li) : null },
     el("span", { class: `ext e${f.ext}`, text: f.ext.toUpperCase() }),
-    el("span", { class: "fname", title: f.name, text: f.name, onclick: onSelect ? null : () => showFile(f.id) }),
+    el("span", { class: "fname", title: `${f.name}: details`, text: f.name,
+      onclick: (e) => { e.stopPropagation(); if (onSelect) onSelect(f, li); showFile(f.id); } }),
     el("span", { class: "info" },
       f.ext === "3mf" ? famBadge(f.printer_family, f.printer_source === "name") : null,
       el("span", { text: meta.join(" · ") }),
@@ -131,7 +130,10 @@ function viewer(cls, opts = {}) {
     if (has) img.src = `/api/thumbs/${list[i].thumb}`;
     const multi = list.length > 1;
     prev.hidden = next.hidden = label.hidden = !multi;
-    label.textContent = multi ? `Plate ${list[i].plate} · ${i + 1}/${list.length}` : "";
+    const it = list[i] || {};
+    const what = it.kind === "photo" ? `Photo ${it.n}` : it.kind === "render" ? "Preview"
+      : it.kind === "part" ? "Part" : `Plate ${it.n}`;
+    label.textContent = multi ? `${what} · ${i + 1}/${list.length}` : "";
   };
   const step = (d, e) => { if (e) { e.stopPropagation(); e.preventDefault(); } if (list.length > 1) { i = (i + d + list.length) % list.length; show(); } };
   prev.addEventListener("click", (e) => step(-1, e));
@@ -151,7 +153,12 @@ function viewer(cls, opts = {}) {
 function plateImages(f) {
   if (!f) return [];
   if (f.thumbs && f.thumbs.length) return f.thumbs;
-  return f.thumb ? [{ plate: 1, thumb: f.thumb }] : [];
+  return f.thumb ? [{ kind: "plate", n: 1, thumb: f.thumb }] : [];
+}
+// card pictures: a folder of parts shows every part; otherwise the first file's plates and photos
+function cardImages(g) {
+  if (g.folder_group) return (g.images || []).map((im) => ({ ...im, kind: "part", label: im.file }));
+  return plateImages(defaultFile(g));
 }
 // the file a model opens on: first file with pictures (3MFs sort first)
 function defaultFile(g) { return g.files.find((f) => plateImages(f).length) || g.files[0]; }
@@ -165,7 +172,7 @@ function card(g) {
   const c = el("article", { class: "card", "data-kind": kind, tabindex: "0", role: "button", "aria-label": `${g.title}: show files`,
     onclick: () => showModel(g),
     onkeydown: (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); showModel(g); } } },
-    (() => { const v = viewer("cover", { lazy: true }); v.set(plateImages(defaultFile(g))); return v; })(),
+    (() => { const v = viewer("cover", { lazy: true }); v.set(cardImages(g)); return v; })(),
     el("div", { class: "card-name" },
       el("h3", { text: g.title }),
       el("p", { class: "where", title: folderText(g), text: folderText(g) }),
@@ -345,6 +352,7 @@ async function openSettings() {
       el("input", { id: `sl-${fam}`, "data-fam": fam, value: SETTINGS.slicer_for_family[fam] || "" }));
   }
   $("helperOn").checked = LS.helper;
+  $("showOther").checked = !!SETTINGS.show_other_files;
   $("myPrefix").value = LS.prefix;
   $("serverPrefix").textContent = (SETTINGS.path_maps[0] && SETTINGS.path_maps[0].pc) || "(no PL_PATHS set)";
   $("saveMsg").textContent = SETTINGS.path_maps.length ? "" : "No drives mapped: set PL_PATHS and mount your model folder in the compose file.";
@@ -385,11 +393,22 @@ async function saveSettings() {
   LS.prefix = $("myPrefix").value.trim();
   try {
     SETTINGS = { ...SETTINGS, ...(await api("/api/settings", { method: "PUT", body: JSON.stringify({
-      scan_roots: draftRoots, scan_interval_min: Number($("interval").value || 0), slicer_for_family: slicer }) })) };
+      scan_roots: draftRoots, scan_interval_min: Number($("interval").value || 0), slicer_for_family: slicer,
+      show_other_files: $("showOther").checked }) })) };
+    syncTypeFilter();
     $("saveMsg").textContent = "Saved.";
     runSearch();
     return true;
   } catch (e) { $("saveMsg").textContent = e.message; return false; }
+}
+
+// file-type filter: only 3MF / STL / OBJ unless other files are shown
+function syncTypeFilter() {
+  const other = !!(SETTINGS && SETTINGS.show_other_files);
+  for (const o of $("ext").options) {
+    if (o.value && !["3mf", "stl", "obj"].includes(o.value)) o.hidden = !other;
+  }
+  if (!other && $("ext").selectedOptions[0] && $("ext").selectedOptions[0].hidden) $("ext").value = "";
 }
 
 // ---------- wire up ----------
@@ -415,7 +434,7 @@ function init() {
   $("scanStop").addEventListener("click", async () => { await api("/api/scan/stop", { method: "POST" }); toast("Stopping…"); });
 
   for (const fam of ["Bambu", "Elegoo", "Snapmaker", "Flashforge", "Anycubic"]) $("family").append(el("option", { value: fam, text: fam }));
-  api("/api/settings").then((s) => { SETTINGS = s; runSearch(); }).catch((e) => toast(e.message));
+  api("/api/settings").then((s) => { SETTINGS = s; syncTypeFilter(); runSearch(); }).catch((e) => toast(e.message));
   refreshStatus();
   setInterval(async () => {
     const s = await refreshStatus();

@@ -19,13 +19,14 @@ from pathlib import Path
 
 from . import names
 from .db import Database
+from .render import render_file
 from .threemf import make_thumb, read_3mf
 
 log = logging.getLogger("printlibrary.scanner")
 
 CHUNK = 1024 * 1024
 # bump when the scanner reads more from files: unchanged files are read again once (not re-hashed)
-META_VERSION = 2
+META_VERSION = 3
 SKIP_DIRS = {"#recycle", "@eadir", ".recycle", "$recycle.bin", ".zfs", ".snapshot", "system volume information"}
 
 
@@ -203,9 +204,30 @@ class Scanner:
                 }
                 if info.thumbnail:
                     res.thumb = self._store_thumb(info.thumbnail)
-                res.thumbs = [[n, t] for n, png in info.plate_images if (t := self._store_thumb(png))]
+                res.thumbs = [{"kind": "plate", "n": n, "thumb": t}
+                              for n, png in info.plate_images if (t := self._store_thumb(png))]
                 if not res.thumbs and res.thumb:
-                    res.thumbs = [[1, res.thumb]]
+                    res.thumbs = [{"kind": "plate", "n": 1, "thumb": res.thumb}]
+                have = {t["thumb"] for t in res.thumbs}
+                k = 0
+                for png in info.project_images:
+                    t = self._store_thumb(png)
+                    if t and t not in have:  # Bambu's cover is often plate 1 again
+                        have.add(t)
+                        k += 1
+                        res.thumbs.append({"kind": "photo", "n": k, "thumb": t})
+                if not res.thumb and res.thumbs:
+                    res.thumb = res.thumbs[0]["thumb"]
+            elif ext in ("stl", "obj"):
+                # no picture inside: draw one. A model that can't be drawn is still cataloged.
+                try:
+                    t = self._store_thumb(render_file(f.path))
+                except Exception as e:
+                    log.warning("could not draw %s: %s", f.path, e)
+                    t = None
+                if t:
+                    res.thumb = t
+                    res.thumbs = [{"kind": "render", "n": 1, "thumb": t}]
         except Exception as e:  # a broken file must not stop the scan
             res.error = f"{type(e).__name__}: {e}"
         return res

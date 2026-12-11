@@ -13,6 +13,7 @@ from __future__ import annotations
 import io
 import json
 import re
+import xml.etree.ElementTree as ET
 import zipfile
 from dataclasses import dataclass, field
 
@@ -20,6 +21,13 @@ HEAD_BYTES = 64 * 1024  # metadata sits at the top of 3dmodel.model; never read 
 META_RE = re.compile(rb'<metadata name="([^"]+)">([^<]*)</metadata>')
 SOURCE_FILE_RE = re.compile(rb'key="source_file" value="([^"]*)"')
 PLATE_RE = re.compile(r"^Metadata/plate_(\d+)\.png$")
+# same picture sources as Print Queue: the package thumbnail (MakerWorld: the project photo), Bambu's cover, and
+# the photos in Auxiliaries/Model Pictures
+REL_THUMB = "http://schemas.openxmlformats.org/package/2006/relationships/metadata/thumbnail"
+REL_COVER = "http://schemas.bambulab.com/package/2021/cover-thumbnail-middle"
+IMG_EXT = (".png", ".jpg", ".jpeg", ".webp")
+MAX_IMAGE_BYTES = 8 * 1024 * 1024
+MAX_PROJECT_IMAGES = 12
 
 
 @dataclass
@@ -35,6 +43,7 @@ class ThreeMFInfo:
     source_files: list[str] = field(default_factory=list)
     thumbnail: bytes | None = None                         # first plate (or the file's only picture)
     plate_images: list[tuple[int, bytes]] = field(default_factory=list)  # (plate number, png) for every plate
+    project_images: list[bytes] = field(default_factory=list)           # project photos / cover pictures
 
 
 def _unescape(b: bytes) -> str:
@@ -98,7 +107,32 @@ def read_3mf(path_or_file) -> ThreeMFInfo:
             info.thumbnail = z.read(thumb_name)
         for n in plates:
             info.plate_images.append((n, info.thumbnail if n == plates[0] else z.read(f"Metadata/plate_{n}.png")))
+        info.project_images = _project_images(z, set(names))
     return info
+
+
+def _project_images(z: zipfile.ZipFile, names: set[str]) -> list[bytes]:
+    wanted: list[str] = []
+    if "_rels/.rels" in names:
+        try:
+            rels = {r.get("Type"): (r.get("Target") or "").lstrip("/") for r in ET.fromstring(z.read("_rels/.rels"))}
+        except (ET.ParseError, KeyError):
+            rels = {}
+        for t in (REL_THUMB, REL_COVER):
+            if rels.get(t):
+                wanted.append(rels[t])
+    wanted += sorted(n for n in names if n.startswith("Auxiliaries/Model Pictures/"))
+    out: list[bytes] = []
+    seen: set[str] = set()
+    for n in wanted:
+        if (n in seen or n not in names or not n.lower().endswith(IMG_EXT) or n.startswith("Metadata/plate_")
+                or z.getinfo(n).file_size > MAX_IMAGE_BYTES):
+            continue
+        seen.add(n)
+        out.append(z.read(n))
+        if len(out) >= MAX_PROJECT_IMAGES:
+            break
+    return out
 
 
 def _first(v):
@@ -115,7 +149,7 @@ def make_thumb(png: bytes, size: int = THUMB_SIZE) -> bytes:
     from PIL import Image
 
     im = Image.open(io.BytesIO(png))
-    im.thumbnail((size, size))
+    im.thumbnail((size, size))   # photos (JPEG/WebP) too
     if im.mode not in ("RGB", "RGBA"):
         im = im.convert("RGBA")
     out = io.BytesIO()

@@ -27,6 +27,7 @@ class SettingsIn(BaseModel):
     scan_interval_min: float | None = None
     slicer_for_family: dict[str, str] | None = None
     extensions: list[str] | None = None
+    show_other_files: bool | None = None
 
 
 def create_app(cfg: Config | None = None) -> FastAPI:
@@ -92,7 +93,8 @@ def create_app(cfg: Config | None = None) -> FastAPI:
     @app.get("/api/recent")
     def api_recent(limit: int = Query(40, ge=1, le=200)):
         # newest models: take the newest files, then group
-        rows = db.query("SELECT * FROM files WHERE status='ok' ORDER BY first_seen DESC, mtime DESC LIMIT ?",
+        only = "" if db.get_settings().get("show_other_files") else "AND ext IN ('3mf','stl','obj')"
+        rows = db.query(f"SELECT * FROM files WHERE status='ok' {only} ORDER BY first_seen DESC, mtime DESC LIMIT ?",
                         (limit * 6,))
         groups = group_rows(db, rows)
         groups.sort(key=lambda g: -g["newest"])
