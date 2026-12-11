@@ -35,7 +35,9 @@ CREATE TABLE IF NOT EXISTS files (
     colors        TEXT,                      -- JSON list of filament colours
     source_files  TEXT,                      -- JSON list: files this 3MF says it was built from
     process       TEXT,                      -- print settings name
-    thumb         TEXT,                      -- thumbnail file name in data/thumbs
+    thumb         TEXT,                      -- thumbnail file name in data/thumbs (first plate)
+    thumbs        TEXT,                      -- JSON [[plate, thumbnail name], ...] for every plate
+    meta_ver      INTEGER,                   -- scanner version that read this file (older = read again)
     status        TEXT NOT NULL DEFAULT 'ok',-- ok | missing | error
     error         TEXT,
     first_seen    REAL NOT NULL,
@@ -94,6 +96,10 @@ class Database:
         self.conn.execute("PRAGMA foreign_keys=ON")
         with self._lock:
             self.conn.executescript(SCHEMA)
+            cols = {r[1] for r in self.conn.execute("PRAGMA table_info(files)")}
+            for col, typ in (("thumbs", "TEXT"), ("meta_ver", "INTEGER")):
+                if col not in cols:  # catalogs made by older versions
+                    self.conn.execute(f"ALTER TABLE files ADD COLUMN {col} {typ}")
             self.conn.execute("INSERT OR IGNORE INTO meta(key, value) VALUES('schema_version', ?)", (str(SCHEMA_VERSION),))
 
     # -- tiny helpers -------------------------------------------------------------------------------------

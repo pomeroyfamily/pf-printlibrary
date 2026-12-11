@@ -87,7 +87,7 @@ function famBadge(fam, guessed) {
   return el("span", { class: `chip f-${fam || "none"}${guessed ? " guess" : ""}`,
     title: guessed ? "Guessed from the file name" : null }, el("i"), fam || "Unknown printer");
 }
-function fileRow(f) {
+function fileRow(f, onSelect) {
   const acts = el("span", { class: "acts" });
   if (LS.helper && f.status !== "missing") {
     if (["3mf", "stl", "obj", "step", "stp"].includes(f.ext)) {
@@ -101,22 +101,60 @@ function fileRow(f) {
   const meta = [];
   if (f.ext === "3mf" && f.plates) meta.push(`${f.plates} plate${f.plates > 1 ? "s" : ""}`);
   meta.push(fmtSize(f.size));
-  return el("li", { class: `file${f.status === "missing" ? " missing" : ""}` },
+  acts.append(el("button", { type: "button", class: "btn sm", title: "File details and all Open options", "aria-label": `View ${f.name}`,
+    text: "View", onclick: (e) => { e.stopPropagation(); showFile(f.id); } }));
+  for (const b of acts.querySelectorAll("button")) b.addEventListener("click", (e) => e.stopPropagation());
+  const li = el("li", { class: `file${f.status === "missing" ? " missing" : ""}${onSelect ? " selectable" : ""}`,
+      onclick: onSelect ? () => onSelect(f, li) : null },
     el("span", { class: `ext e${f.ext}`, text: f.ext.toUpperCase() }),
-    el("span", { class: "fname", title: f.name, text: f.name, onclick: () => showFile(f.id) }),
+    el("span", { class: "fname", title: f.name, text: f.name, onclick: onSelect ? null : () => showFile(f.id) }),
     el("span", { class: "info" },
       f.ext === "3mf" ? famBadge(f.printer_family, f.printer_source === "name") : null,
       el("span", { text: meta.join(" · ") }),
       f.copies > 1 ? el("span", { class: "copies", title: "Exact copies of this file exist elsewhere", text: `×${f.copies} copies` }) : null),
     acts);
+  return li;
 }
 function folderText(g) { return g.pc_folder ? myPath(g.pc_folder) : (g.folder || "/"); }
-function cover(g, cls) {
-  const box = el("div", { class: cls });
-  if (g.thumb) box.append(el("img", { src: `/api/thumbs/${g.thumb}`, alt: "", loading: "lazy" }));
-  else box.append(el("span", { text: "No picture" }));
+// Plate pictures of one file, with ‹ › to step through plates. images: [{plate, thumb}]
+function viewer(cls, opts = {}) {
+  const img = el("img", { alt: "", loading: opts.lazy ? "lazy" : null, draggable: "false" });
+  const none = el("span", { class: "none", text: "No picture" });
+  const label = el("span", { class: "plate-label" });
+  const prev = el("button", { type: "button", class: "nav prev", "aria-label": "Previous plate", text: "‹" });
+  const next = el("button", { type: "button", class: "nav next", "aria-label": "Next plate", text: "›" });
+  const box = el("div", { class: `${cls} viewer` }, img, none, prev, next, label);
+  let list = [], i = 0;
+  const show = () => {
+    const has = list.length > 0;
+    img.hidden = !has; none.hidden = has;
+    if (has) img.src = `/api/thumbs/${list[i].thumb}`;
+    const multi = list.length > 1;
+    prev.hidden = next.hidden = label.hidden = !multi;
+    label.textContent = multi ? `Plate ${list[i].plate} · ${i + 1}/${list.length}` : "";
+  };
+  const step = (d, e) => { if (e) { e.stopPropagation(); e.preventDefault(); } if (list.length > 1) { i = (i + d + list.length) % list.length; show(); } };
+  prev.addEventListener("click", (e) => step(-1, e));
+  next.addEventListener("click", (e) => step(1, e));
+  box.addEventListener("keydown", (e) => { if (e.key === "ArrowLeft") step(-1, e); if (e.key === "ArrowRight") step(1, e); });
+  let x0 = null;  // swipe on phones
+  box.addEventListener("touchstart", (e) => { x0 = e.touches[0].clientX; }, { passive: true });
+  box.addEventListener("touchend", (e) => {
+    if (x0 === null) return;
+    const dx = e.changedTouches[0].clientX - x0; x0 = null;
+    if (Math.abs(dx) > 40 && list.length > 1) { step(dx < 0 ? 1 : -1); box.dataset.swiped = "1"; setTimeout(() => delete box.dataset.swiped, 300); }
+  });
+  box.addEventListener("click", (e) => { if (box.dataset.swiped) { e.stopPropagation(); e.preventDefault(); } }, true);
+  box.set = (images) => { list = images || []; i = 0; show(); };
   return box;
 }
+function plateImages(f) {
+  if (!f) return [];
+  if (f.thumbs && f.thumbs.length) return f.thumbs;
+  return f.thumb ? [{ plate: 1, thumb: f.thumb }] : [];
+}
+// the file a model opens on: first file with pictures (3MFs sort first)
+function defaultFile(g) { return g.files.find((f) => plateImages(f).length) || g.files[0]; }
 function fileCount(g) {
   const by = {};
   for (const f of g.files) by[f.ext] = (by[f.ext] || 0) + 1;
@@ -127,7 +165,7 @@ function card(g) {
   const c = el("article", { class: "card", "data-kind": kind, tabindex: "0", role: "button", "aria-label": `${g.title}: show files`,
     onclick: () => showModel(g),
     onkeydown: (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); showModel(g); } } },
-    cover(g, "cover"),
+    (() => { const v = viewer("cover", { lazy: true }); v.set(plateImages(defaultFile(g))); return v; })(),
     el("div", { class: "card-name" },
       el("h3", { text: g.title }),
       el("p", { class: "where", title: folderText(g), text: folderText(g) }),
@@ -142,15 +180,27 @@ function showModel(g) {
   const where = el("p", { class: "where", text: folderText(g) });
   const searchFolder = el("button", { type: "button", class: "btn sm ghost", text: "Search this folder",
     onclick: () => { $("modelDlg").close(); $("q").value = g.folder.split("/").pop() || ""; runSearch(); } });
+  const v = viewer("cover big");
+  let selected = null;
+  const select = (f, li) => {
+    if (selected) selected.classList.remove("selected");
+    selected = li; li.classList.add("selected");
+    v.set(plateImages(f));
+    pictureOf.textContent = f.name;
+  };
+  const pictureOf = el("p", { class: "picture-of" });
+  const rows = g.files.map((f) => fileRow(f, select));
   $("modelBody").replaceChildren(
-    cover(g, "cover big"),
+    el("div", { class: "sec" }, v, pictureOf),
     el("div", { class: "sec" },
       where,
       g.families.length ? el("div", { class: "chips" }, g.families.map((f) => famBadge(f))) : null,
       el("div", { class: "row-actions" }, searchFolder)),
     el("section", { class: "sec" },
       el("h3", { text: `${g.files.length} file${g.files.length > 1 ? "s" : ""}` }),
-      el("ul", { class: "files" }, g.files.map(fileRow))));
+      el("ul", { class: "files" }, rows)));
+  const first = g.files.indexOf(defaultFile(g));
+  select(g.files[first], rows[first]);
   $("modelDlg").showModal();
 }
 function render(groups, summary) {
@@ -227,7 +277,7 @@ async function showFile(id) {
   acts.append(el("a", { class: "btn", href: `/api/files/${f.id}/download`, download: f.name, text: "Download" }));
 
   const body = [];
-  if (f.thumb) body.push(el("img", { class: "big-thumb", src: `/api/thumbs/${f.thumb}`, alt: "" }));
+  if (plateImages(f).length) { const v = viewer("cover big"); v.set(plateImages(f)); body.push(v); }
   body.push(acts, dl);
   if (f.copies_at.length) {
     body.push(el("section", { class: "sec" },

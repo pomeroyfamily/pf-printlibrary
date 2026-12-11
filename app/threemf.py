@@ -33,7 +33,8 @@ class ThreeMFInfo:
     colors: list[str] = field(default_factory=list)
     plates: int = 0
     source_files: list[str] = field(default_factory=list)
-    thumbnail: bytes | None = None
+    thumbnail: bytes | None = None                         # first plate (or the file's only picture)
+    plate_images: list[tuple[int, bytes]] = field(default_factory=list)  # (plate number, png) for every plate
 
 
 def _unescape(b: bytes) -> str:
@@ -95,6 +96,8 @@ def read_3mf(path_or_file) -> ThreeMFInfo:
                     break
         if thumb_name:
             info.thumbnail = z.read(thumb_name)
+        for n in plates:
+            info.plate_images.append((n, info.thumbnail if n == plates[0] else z.read(f"Metadata/plate_{n}.png")))
     return info
 
 
@@ -104,8 +107,11 @@ def _first(v):
     return v
 
 
-def make_thumb(png: bytes, size: int = 256) -> bytes:
-    """Shrink a plate picture to a small WebP for the result grid."""
+THUMB_SIZE = 512
+
+
+def make_thumb(png: bytes, size: int = THUMB_SIZE) -> bytes:
+    """Plate picture -> WebP (slicers save 512 px; kept at full size for the big card pictures)."""
     from PIL import Image
 
     im = Image.open(io.BytesIO(png))

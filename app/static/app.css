@@ -128,6 +128,27 @@ main { padding: 0 24px 32px; }
   color: var(--muted); font-size: 13px; font-weight: 600; overflow: hidden;
 }
 .cover img { width: 100%; height: 100%; object-fit: contain; display: block; }
+.viewer { position: relative; user-select: none; }
+.viewer .nav {
+  position: absolute; top: 50%; transform: translateY(-50%); width: 34px; height: 34px; border-radius: 999px;
+  border: 1px solid var(--line); background: var(--surface); color: var(--ink); font-size: 22px; line-height: 1;
+  display: grid; place-items: center; cursor: pointer; opacity: .85; padding: 0 0 3px;
+}
+.viewer .nav:hover { opacity: 1; border-color: var(--muted); }
+.viewer .prev { left: 8px; }
+.viewer .next { right: 8px; }
+.viewer .plate-label {
+  position: absolute; left: 50%; bottom: 8px; transform: translateX(-50%); font-size: 12px; font-weight: 600;
+  background: var(--surface); border: 1px solid var(--line); border-radius: 999px; padding: 1px 9px; color: var(--muted);
+  white-space: nowrap; font-variant-numeric: tabular-nums;
+}
+@media (hover: hover) {
+  .card .viewer .nav { opacity: 0; transition: opacity .12s; }
+  .card:hover .viewer .nav, .card .viewer .nav:focus-visible { opacity: .85; }
+}
+.picture-of { text-align: center; font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+.file.selectable { cursor: pointer; }
+.file.selected { border-color: var(--printing); box-shadow: inset 3px 0 0 var(--printing); }
 .cover.big { border-radius: 12px; max-width: 420px; justify-self: center; }
 .card-name { padding: 12px 14px 14px; display: grid; gap: 6px; align-content: start; min-width: 0; }
 .card-name h3 { font-size: 18px; font-weight: 700; line-height: 1.2; overflow-wrap: anywhere; }

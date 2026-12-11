@@ -193,3 +193,26 @@ def test_helper_script_has_roots(client):
     assert r.status_code == 200
     assert "'[\"Y:\\\\\"]'" in r.text  # JSON list of allowed roots, inside a PowerShell single-quoted string
     assert "printlibrary" in r.text and "__ALLOWED_ROOTS_JSON__" not in r.text
+
+
+def test_every_plate_picture_is_kept(client, library):
+    scan(client, ["Y:\\"])
+    r = client.get("/api/search", params={"q": "myers"}).json()
+    f = next(f for g in r["groups"] for f in g["files"] if f["ext"] == "3mf")
+    assert [t["plate"] for t in f["thumbs"]] == [1, 2, 3]
+    assert len({t["thumb"] for t in f["thumbs"]}) == 3
+    for t in f["thumbs"]:
+        assert client.get(f"/api/thumbs/{t['thumb']}").status_code == 200
+
+
+def test_older_catalog_rows_are_read_again_without_rehash(client, library):
+    scan(client, ["Y:\\"])
+    db = client.app.app.state.db
+    db.execute("UPDATE files SET meta_ver=NULL, thumbs=NULL")
+    s = scan(client, ["Y:\\"])
+    assert s["scans"][0]["changed"] == 13 and s["scans"][0]["added"] == 0
+    r = client.get("/api/search", params={"q": "myers"}).json()
+    f = next(f for g in r["groups"] for f in g["files"] if f["ext"] == "3mf")
+    assert len(f["thumbs"]) == 3
+    s = scan(client, ["Y:\\"])
+    assert s["scans"][0]["changed"] == 0

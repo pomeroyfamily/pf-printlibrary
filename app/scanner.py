@@ -24,6 +24,8 @@ from .threemf import make_thumb, read_3mf
 log = logging.getLogger("printlibrary.scanner")
 
 CHUNK = 1024 * 1024
+# bump when the scanner reads more from files: unchanged files are read again once (not re-hashed)
+META_VERSION = 2
 SKIP_DIRS = {"#recycle", "@eadir", ".recycle", "$recycle.bin", ".zfs", ".snapshot", "system volume information"}
 
 
@@ -41,6 +43,7 @@ class Found:
     root: str
     size: int
     mtime: float
+    known_hash: str | None = None   # same size+mtime as last time: reuse the hash, just re-read the metadata
 
 
 @dataclass
@@ -49,6 +52,7 @@ class Processed:
     hash: str | None = None
     meta: dict | None = None
     thumb: str | None = None
+    thumbs: list | None = None
     error: str | None = None
 
 
@@ -148,20 +152,24 @@ class Scanner:
                 log.warning("cannot read folder %s: %s", d, err)
 
     def _scan_root(self, root: str, exts: set[str], started: float) -> None:
-        known = {r["path"]: (r["size"], r["mtime"], r["status"])
-                 for r in self.db.query("SELECT path, size, mtime, status FROM files WHERE root=?", (root,))}
+        known = {r["path"]: (r["size"], r["mtime"], r["status"], r["meta_ver"], r["hash"])
+                 for r in self.db.query("SELECT path, size, mtime, status, meta_ver, hash FROM files WHERE root=?",
+                                        (root,))}
         touch: list[str] = []
         todo: list[Found] = []
 
         for f in self._walk(root, exts):
             self.progress["seen"] += 1
             k = known.get(f.path)
-            if k and k[0] == f.size and abs(k[1] - f.mtime) < 0.001 and k[2] == "ok":
+            same = bool(k) and k[0] == f.size and abs(k[1] - f.mtime) < 0.001
+            if same and k[2] == "ok" and (k[3] or 0) >= META_VERSION:
                 touch.append(f.path)
                 if len(touch) >= 500:
                     self._touch(touch, started)
                     touch = []
             else:
+                if same and k[2] == "ok" and k[4]:
+                    f.known_hash = k[4]
                 todo.append(f)
         self._touch(touch, started)
 
@@ -183,7 +191,7 @@ class Scanner:
         self.progress["current"] = f.path
         res = Processed(f)
         try:
-            res.hash = file_hash(f.path)
+            res.hash = f.known_hash or file_hash(f.path)
             ext = f.path.rsplit(".", 1)[-1].lower()
             if ext == "3mf":
                 info = read_3mf(f.path)
@@ -195,12 +203,15 @@ class Scanner:
                 }
                 if info.thumbnail:
                     res.thumb = self._store_thumb(info.thumbnail)
+                res.thumbs = [[n, t] for n, png in info.plate_images if (t := self._store_thumb(png))]
+                if not res.thumbs and res.thumb:
+                    res.thumbs = [[1, res.thumb]]
         except Exception as e:  # a broken file must not stop the scan
             res.error = f"{type(e).__name__}: {e}"
         return res
 
     def _store_thumb(self, png: bytes) -> str | None:
-        key = hashlib.blake2b(png, digest_size=16).hexdigest() + ".webp"
+        key = hashlib.blake2b(png, digest_size=16).hexdigest() + "-512.webp"
         dest = self.thumbs_dir / key
         if not dest.exists():
             try:
@@ -234,17 +245,17 @@ class Scanner:
             application=m.get("application"), designer_id=m.get("designer_id"), designer=m.get("designer"),
             title=m.get("title"), plates=m.get("plates"),
             colors=json.dumps(m.get("colors") or []), source_files=json.dumps(m.get("source_files") or []),
-            process=m.get("process"), thumb=r.thumb,
+            process=m.get("process"), thumb=r.thumb, thumbs=json.dumps(r.thumbs or []), meta_ver=META_VERSION,
             status="error" if r.error else "ok", error=r.error, now=now,
         )
         with self.db.transaction():
             self.db.execute("""
                 INSERT INTO files(path, root, folder, name, ext, size, mtime, hash, stem, printer_model,
                     printer_family, printer_source, application, designer_id, designer, title, plates, colors,
-                    source_files, process, thumb, status, error, first_seen, last_seen)
+                    source_files, process, thumb, thumbs, meta_ver, status, error, first_seen, last_seen)
                 VALUES(:path, :root, :folder, :name, :ext, :size, :mtime, :hash, :stem, :printer_model,
                     :printer_family, :printer_source, :application, :designer_id, :designer, :title, :plates,
-                    :colors, :source_files, :process, :thumb, :status, :error, :now, :now)
+                    :colors, :source_files, :process, :thumb, :thumbs, :meta_ver, :status, :error, :now, :now)
                 ON CONFLICT(path) DO UPDATE SET root=excluded.root, folder=excluded.folder, name=excluded.name,
                     ext=excluded.ext, size=excluded.size, mtime=excluded.mtime, hash=excluded.hash,
                     stem=excluded.stem, printer_model=excluded.printer_model,
@@ -252,7 +263,8 @@ class Scanner:
                     application=excluded.application, designer_id=excluded.designer_id,
                     designer=excluded.designer, title=excluded.title, plates=excluded.plates,
                     colors=excluded.colors, source_files=excluded.source_files, process=excluded.process,
-                    thumb=excluded.thumb, status=excluded.status, error=excluded.error,
+                    thumb=excluded.thumb, thumbs=excluded.thumbs, meta_ver=excluded.meta_ver,
+                    status=excluded.status, error=excluded.error,
                     last_seen=excluded.last_seen
             """, row)
             fid = self.db.one("SELECT id FROM files WHERE path=?", (f.path,))["id"]

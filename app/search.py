@@ -137,6 +137,14 @@ def group_rows(db: Database, rows, tier: dict[int, int] | None = None,
     for (root, folder, stem), rs in by_key.items():
         rs.sort(key=lambda r: (0 if r["ext"] == "3mf" else 1, r["printer_family"] or "~", r["name"].lower()))
         thumb = next((r["thumb"] for r in rs if r["thumb"]), None)
+        # every plate picture across the model's files; converted copies share pictures, so show each once
+        images, seen = [], set()
+        for r in rs:
+            for plate, name in json.loads(r["thumbs"] or "[]") or ([[1, r["thumb"]]] if r["thumb"] else []):
+                if name and name not in seen:
+                    seen.add(name)
+                    images.append({"thumb": name, "plate": plate, "file": r["name"],
+                                   "family": r["printer_family"]})
         t = min((tier or {}).get(r["id"], 2) for r in rs)
         # a match in the file name beats a match only in the folder name
         name_hit = int(bool(qwords) and any(all(w in names.search_text(r["name"]) for w in qwords) for r in rs))
@@ -146,6 +154,7 @@ def group_rows(db: Database, rows, tier: dict[int, int] | None = None,
             "root": root,
             "folder": folder,
             "thumb": thumb,
+            "images": images,
             "tier": t,
             "name_hit": name_hit,
             "newest": max(r["mtime"] for r in rs),
@@ -176,5 +185,6 @@ def file_dict(r, copies: int = 1) -> dict:
         "source_files": json.loads(r["source_files"] or "[]"),
         "process": r["process"],
         "thumb": r["thumb"],
+        "thumbs": [{"plate": p, "thumb": t} for p, t in json.loads(r["thumbs"] or "[]")],
         "copies": copies,
     }
