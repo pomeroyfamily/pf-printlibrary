@@ -70,8 +70,19 @@ A PC that maps the NAS under a different letter: ⚙ → *My drive is* `X:\`.
 | `PL_ALLOWED_HOSTS` | — | Extra host names allowed (e.g. a Cloudflare Tunnel name). IPs, single names, `*.local`, `*.lan`, `*.ts.net` always work. |
 | `PL_SCAN_WORKERS` | `2` | Files read in parallel during a scan. |
 | `PL_DATA` | `/data` | Where the catalog lives. |
+| `ANTHROPIC_API_KEY` | — | Optional: the AI tags key. Otherwise paste it in ⚙ → AI tags. |
 
 Scan folders, rescan interval, slicer names and file types are set in the page (⚙).
+
+## AI tags
+
+⚙ → **AI tags**: paste an Anthropic API key (console.anthropic.com), then **Tag 50** to try it or **Tag everything**.
+Claude looks at each unique picture once and writes a one-sentence description and 5–15 search tags (with
+synonyms, so "dice roller" finds a dice tower). Cards show no tags; a search hit found only through tags shows one
+"matched: …" line. The model panel shows the description and tags (one row, "+N more"); × removes a tag, "+ tag"
+adds your own, and your edits survive later AI runs. Pick Haiku (cheap, default) or Sonnet; **Compare on 20** runs
+the other model on recent pictures and shows both side by side. Haiku should cost roughly $0.10–0.20 per 1,000 pictures
+(estimate shown before you start; actual spend shown as it runs). Only the picture, file name and folder name are sent.
 
 ## Security
 

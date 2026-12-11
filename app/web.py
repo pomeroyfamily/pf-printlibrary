@@ -11,11 +11,12 @@ from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import __version__, names
+from . import __version__, ai, names
 from .config import Config, load_config
 from .db import DEFAULT_SETTINGS, Database
 from .guard import Guard
 from .helper import install_script
+from .ai import Tagger
 from .scanner import AutoScan, Scanner
 from .search import Vocabulary, browse, file_dict, search
 from . import tree
@@ -29,6 +30,26 @@ class SettingsIn(BaseModel):
     slicer_for_family: dict[str, str] | None = None
     extensions: list[str] | None = None
     show_other_files: bool | None = None
+    ai_model: str | None = None
+    ai_api_key: str | None = None      # "" leaves the saved key alone; use ai_clear_key to remove it
+    ai_clear_key: bool | None = None
+    ai_auto: bool | None = None
+    ai_concurrency: int | None = None
+
+
+class AiRunIn(BaseModel):
+    limit: int | None = None
+
+
+class CompareIn(BaseModel):
+    model: str
+    n: int = 20
+
+
+class TagsIn(BaseModel):
+    file_ids: list[int]
+    add: list[str] = []
+    remove: list[str] = []
 
 
 def create_app(cfg: Config | None = None) -> FastAPI:
@@ -38,18 +59,28 @@ def create_app(cfg: Config | None = None) -> FastAPI:
     scanner = Scanner(db, cfg.thumbs_dir, workers=cfg.scan_workers)
     auto = AutoScan(db, scanner)
     vocab = Vocabulary(db)
+    ai.init_schema(db)
+    tagger = Tagger(db, cfg.thumbs_dir, key_from_env=os.environ.get("ANTHROPIC_API_KEY") or None)
+
+    def after_scan(status: str) -> None:
+        ai.reindex(db)   # new copies of already-tagged pictures become searchable by tag
+        if status == "done" and db.get_settings().get("ai_auto") and tagger.api_key() and not tagger.is_running():
+            tagger.start(label="new files")
+
+    scanner.on_done = after_scan
 
     @asynccontextmanager
     async def lifespan(_app):
         auto.start()
         yield
         auto.stop()
+        tagger.stop()
         scanner.stop()
         scanner.wait(5)
         db.close()
 
     app = FastAPI(title="Print Library", version=__version__, lifespan=lifespan, docs_url=None, redoc_url=None)
-    app.state.db, app.state.scanner, app.state.cfg = db, scanner, cfg
+    app.state.db, app.state.scanner, app.state.cfg, app.state.tagger = db, scanner, cfg, tagger
 
     # ---- helpers ----------------------------------------------------------------------------------------
     def server_roots() -> list[str]:
@@ -127,6 +158,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         f["copies_at"] = [decorate_file(file_dict(o)) for o in others]
         f["application"] = r["application"]
         f["designer"], f["designer_id"], f["title"] = r["designer"], r["designer_id"], r["title"]
+        f["ai"] = ai.tags_for_rows(db, [r]).get(fid)
         return f
 
     @app.get("/api/files/{fid}/download")
@@ -153,7 +185,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
             "SELECT ext, count(*) AS n FROM files WHERE status='ok' GROUP BY ext ORDER BY n DESC")}
         scans = [dict(r) for r in db.query("SELECT * FROM scans ORDER BY id DESC LIMIT 5")]
         return {"version": __version__, "counts": counts, "by_ext": by_ext, "progress": scanner.progress,
-                "scans": scans, "now": time.time()}
+                "scans": scans, "ai": tagger.progress, "now": time.time()}
 
     @app.post("/api/scan")
     def api_scan():
@@ -171,8 +203,12 @@ def create_app(cfg: Config | None = None) -> FastAPI:
     @app.get("/api/settings")
     def api_settings():
         s = db.get_settings()
-        return {**s, "path_maps": [{"pc": m.pc, "server": m.server} for m in cfg.path_maps],
-                "defaults": DEFAULT_SETTINGS,
+        key = s.pop("ai_api_key", "") or ""
+        s["ai_key_hint"] = ("…" + key[-4:]) if len(key) > 8 else ("set" if key else "")
+        s["ai_key_from_env"] = bool(tagger.env_key)
+        defaults = {k: v for k, v in DEFAULT_SETTINGS.items() if k != "ai_api_key"}
+        return {**s, "ai_models": ai.MODELS, "path_maps": [{"pc": m.pc, "server": m.server} for m in cfg.path_maps],
+                "defaults": defaults,
                 "scan_roots_pc": [cfg.to_pc(r) for r in s["scan_roots"]]}
 
     @app.put("/api/settings")
@@ -200,7 +236,81 @@ def create_app(cfg: Config | None = None) -> FastAPI:
             upd["scan_interval_min"] = max(0.0, float(upd["scan_interval_min"]))
         if "extensions" in upd:
             upd["extensions"] = sorted({e.lower().lstrip(".").strip() for e in upd["extensions"] if e.strip()})
-        return db.set_settings(upd)
+        if upd.get("ai_model") and upd["ai_model"] not in ai.MODEL_BY_ID:
+            raise HTTPException(400, f"Unknown AI model {upd['ai_model']!r}")
+        if "ai_concurrency" in upd:
+            upd["ai_concurrency"] = max(1, min(8, int(upd["ai_concurrency"])))
+        key = (upd.pop("ai_api_key", None) or "").strip()
+        if upd.pop("ai_clear_key", None):
+            upd["ai_api_key"] = ""
+        elif key:
+            upd["ai_api_key"] = key
+        model_changed = "ai_model" in upd and upd["ai_model"] != db.get_settings().get("ai_model")
+        db.set_settings(upd)
+        if model_changed:
+            ai.reindex(db)   # search uses the chosen AI model's tags where it has them
+        return api_settings()
+
+    # ---- AI tags ----------------------------------------------------------------------------------------
+    @app.get("/api/ai")
+    def api_ai():
+        return {**tagger.summary(), "progress": tagger.progress, "models": ai.MODELS}
+
+    @app.post("/api/ai/run")
+    def api_ai_run(body: AiRunIn):
+        why = tagger.start(limit=body.limit if body.limit and body.limit > 0 else None)
+        if why:
+            raise HTTPException(400, why)
+        return {"started": True, "progress": tagger.progress}
+
+    @app.post("/api/ai/stop")
+    def api_ai_stop():
+        tagger.stop()
+        return {"stopping": True}
+
+    @app.post("/api/ai/test")
+    def api_ai_test():
+        key = tagger.api_key()
+        if not key:
+            raise HTTPException(400, "No API key saved yet.")
+        model = ai.active_model(db)
+        try:
+            ai.check_key(key, model)
+        except ai.AIError as e:
+            raise HTTPException(400, f"The key didn't work: {e}")
+        return {"ok": True, "model": model}
+
+    @app.post("/api/ai/compare")
+    def api_ai_compare(body: CompareIn):
+        a = ai.active_model(db)
+        if body.model == a or body.model not in ai.MODEL_BY_ID:
+            raise HTTPException(400, "Pick a different AI model to compare with.")
+        imgs = [r["image"] for r in db.query(
+            "SELECT image FROM ai_captions WHERE model=? AND prompt_ver=? AND error IS NULL ORDER BY created DESC",
+            (a, ai.PROMPT_VER))]
+        if not imgs:
+            raise HTTPException(400, "Tag some models with the current AI model first.")
+        why = tagger.start(model=body.model, images=imgs[:max(1, min(100, body.n))], label="compare")
+        if why:
+            raise HTTPException(400, why)
+        return {"started": True, "progress": tagger.progress}
+
+    @app.get("/api/ai/compare")
+    def api_ai_compare_get(model: str):
+        a = ai.active_model(db)
+        return {"a": ai.MODEL_BY_ID[a], "b": ai.MODEL_BY_ID.get(model), "rows": tagger.compare(a, model)}
+
+    @app.put("/api/tags")
+    def api_tags(body: TagsIn):
+        if not body.file_ids:
+            raise HTTPException(400, "No files")
+        ai.edit_tags(db, body.file_ids, body.add, body.remove)
+        rows = []
+        for i in range(0, len(body.file_ids), 900):
+            chunk = body.file_ids[i:i + 900]
+            rows += db.query(f"SELECT * FROM files WHERE id IN ({','.join('?' * len(chunk))})", tuple(chunk))
+        per = ai.tags_for_rows(db, rows)
+        return {"ai": ai.group_tags(per, body.file_ids, body.file_ids[0])}
 
     @app.get("/api/folders")
     def api_folders(path: str = ""):

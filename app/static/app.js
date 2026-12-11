@@ -177,7 +177,9 @@ function card(g) {
       el("h3", { text: g.title }),
       el("p", { class: "where", title: folderText(g), text: folderText(g) }),
       g.families.length ? el("div", { class: "chips" }, g.families.map((f) => famBadge(f))) : null,
-      el("p", { class: "count", text: fileCount(g) })));
+      el("p", { class: "count", text: fileCount(g) }),
+      g.matched && g.matched.length ? el("p", { class: "matched", title: "Found through its tags" },
+        "matched: ", el("i", { text: g.matched.join(", ") })) : null));
   return c;
 }
 
@@ -198,7 +200,7 @@ function showModel(g) {
   const pictureOf = el("p", { class: "picture-of" });
   const rows = g.files.map((f) => fileRow(f, select));
   $("modelBody").replaceChildren(
-    el("div", { class: "sec" }, v, pictureOf),
+    el("div", { class: "sec" }, v, pictureOf, tagsBlock(g, { editable: true })),
     el("div", { class: "sec" },
       where,
       g.families.length ? el("div", { class: "chips" }, g.families.map((f) => famBadge(f))) : null,
@@ -210,6 +212,72 @@ function showModel(g) {
   select(g.files[first], rows[first]);
   $("modelDlg").showModal();
 }
+// ---------- AI tags (description + tag chips; one row until "+N more") ----------
+function searchFor(text) {
+  for (const d of document.querySelectorAll("dialog[open]")) d.close();
+  $("q").value = text;
+  if (VIEW !== "models") setView("models", { keepSearch: true });
+  runSearch();
+}
+function tagsBlock(g, { editable = false } = {}) {
+  const wrap = el("div", { class: "ai-tags" });
+  let expanded = false, adding = false;
+  async function edit(add, remove) {
+    try {
+      const r = await api("/api/tags", { method: "PUT", body: JSON.stringify({ file_ids: g.files.map((f) => f.id), add, remove }) });
+      g.ai = r.ai;
+      render();
+    } catch (e) { toast(e.message); }
+  }
+  function collapse(chips) {
+    // keep one row; replace whatever doesn't fit with "+N more"
+    const kids = [...chips.children].filter((c) => c.classList.contains("tag"));
+    if (!kids.length) return;
+    const top = kids[0].offsetTop;
+    let hidden = kids.filter((c) => c.offsetTop > top);
+    if (!hidden.length) { chips.classList.remove("collapsed"); return; }
+    const more = el("button", { type: "button", class: "chip more-tags", onclick: () => { expanded = true; render(); } });
+    chips.insertBefore(more, kids[kids.length - hidden.length]);
+    for (const h of hidden) h.hidden = true;
+    let shown = kids.filter((c) => !c.hidden);
+    more.textContent = `+${hidden.length} more`;
+    while (more.offsetTop > top && shown.length > 1) {
+      const last = shown.pop(); last.hidden = true; hidden.push(last);
+      more.textContent = `+${hidden.length} more`;
+    }
+  }
+  function render() {
+    const a = g.ai;
+    const mine = new Set(a ? a.mine : []);
+    const chips = el("div", { class: "chips tags" + (expanded ? "" : " collapsed") });
+    for (const t of a ? a.tags : []) {
+      chips.append(el("span", { class: "chip tag" + (mine.has(t) ? " mine" : ""), title: `Search for “${t}”`,
+        onclick: () => searchFor(t) }, t,
+        editable ? el("button", { type: "button", class: "tag-x", "aria-label": `Remove tag ${t}`, title: "Remove this tag", text: "×",
+          onclick: (e) => { e.stopPropagation(); edit([], [t]); } }) : null));
+    }
+    if (editable) {
+      if (adding) {
+        const inp = el("input", { class: "add-tag-input", placeholder: "new tag, Enter", "aria-label": "New tag",
+          onkeydown: (e) => {
+            if (e.key === "Enter") { e.preventDefault(); const v = inp.value.trim(); adding = false; if (v) edit(v.split(",").map((x) => x.trim()).filter(Boolean), []); else render(); }
+            if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); adding = false; render(); }
+          } });
+        chips.append(inp);
+        setTimeout(() => inp.focus(), 0);
+      } else {
+        chips.append(el("button", { type: "button", class: "chip add-tag", text: "+ tag", title: "Add your own tag",
+          onclick: () => { adding = true; expanded = true; render(); } }));
+      }
+    }
+    wrap.replaceChildren(...[a && a.description ? el("p", { class: "ai-desc", text: a.description }) : null,
+      (a && a.tags.length) || editable ? chips : null].filter(Boolean));
+    if (!expanded) requestAnimationFrame(() => collapse(chips));
+  }
+  render();
+  return wrap;
+}
+
 // ---------- results (a page at a time; more load as you scroll) ----------
 const PAGE = 60;
 let page = null;   // { key, url, offset, total, loading }
@@ -312,6 +380,8 @@ async function showFile(id) {
 
   const body = [];
   if (plateImages(f).length) { const v = viewer("cover big"); v.set(plateImages(f)); body.push(el("div", { class: "sec" }, v)); }
+  if (f.ai) body.push(el("div", { class: "sec" }, tagsBlock({ ai: f.ai, files: [f] }),
+    f.ai.model_name ? el("p", { class: "ai-by", text: `Description and tags by ${f.ai.model_name}${f.ai.mine.length ? " · dashed tags added by you" : ""}` }) : null));
   body.push(acts, dl);
   if (f.copies_at.length) {
     body.push(el("section", { class: "sec" },
@@ -334,12 +404,17 @@ async function refreshStatus() {
     if (p.running) {
       $("statusText").textContent = `Scanning… ${p.seen.toLocaleString()} found, ${(p.added + p.changed).toLocaleString()} read`;
       btn.classList.add("busy");
+    } else if (s.ai && s.ai.running) {
+      $("statusText").textContent = `Tagging… ${(s.ai.done || 0).toLocaleString()} / ${(s.ai.total || 0).toLocaleString()}`;
+      btn.classList.add("busy");
     } else {
       const last = s.scans[0];
       $("statusText").textContent = `${total.toLocaleString()} files${last && last.finished ? " · scanned " + fmtAgo(last.finished) : ""} · v${s.version}`;
       btn.classList.remove("busy");
     }
     renderScanInfo(s);
+    if ($("settings").open && (s.ai.running || window.__aiWasRunning)) refreshAi();
+    window.__aiWasRunning = !!s.ai.running;
     return s;
   } catch {
     $("statusBtn").classList.add("off");
@@ -363,6 +438,70 @@ function renderScanInfo(s) {
   $("scanInfo").replaceChildren(...parts);
 }
 
+// ---------- AI settings ----------
+const money = (x) => x < 0.01 && x > 0 ? "<$0.01" : "$" + x.toFixed(2);
+async function refreshAi() {
+  let a;
+  try { a = await api("/api/ai"); } catch (e) { $("aiInfo").textContent = e.message; return; }
+  const name = (id) => (a.models.find((m) => m.id === id) || { name: id }).name;
+  const p = a.progress || {};
+  const parts = [];
+  const spent = Object.values(a.spent).reduce((x, y) => x + y, 0);
+  parts.push(el("p", {}, `${a.tagged.toLocaleString()} picture${a.tagged === 1 ? "" : "s"} tagged by ${name(a.model)} · `,
+    el("b", { text: a.pending.toLocaleString() }), ` to go (about ${money(a.estimate[a.model] || 0)})`,
+    a.failed ? ` · ${a.failed} couldn't be tagged` : "", spent ? ` · spent so far ${money(spent)}` : ""));
+  if (p.running) {
+    parts.push(el("p", {}, el("b", { text: `${p.label === "compare" ? "Comparing" : "Tagging"} with ${p.model_name}: ` }),
+      `${p.done.toLocaleString()} / ${p.total.toLocaleString()}`, p.errors ? ` · ${p.errors} problems` : "", ` · ${money(p.cost || 0)}`));
+  } else if (p.status) {
+    parts.push(el("p", { text: `Last run (${p.model_name}): ${p.status}, ${p.done} of ${p.total} pictures, ${money(p.cost || 0)}${p.errors ? `, ${p.errors} problems` : ""}.` }));
+  }
+  if (p.message && (p.status === "failed" || p.errors)) parts.push(el("p", { class: "cur", text: p.message }));
+  if (!a.key_set) parts.push(el("p", { class: "cur", text: "Add an API key above to start." }));
+  $("aiInfo").replaceChildren(...parts);
+  for (const id of ["aiRun50", "aiRunAll", "aiCmp"]) $(id).disabled = !a.key_set || !!p.running;
+  $("aiStop").disabled = !p.running;
+}
+function fillAiSettings() {
+  const models = SETTINGS.ai_models || [];
+  const opt = (m) => el("option", { value: m.id, text: `${m.name} ($${m.in} / $${m.out} per M tokens)` });
+  $("aiModel").replaceChildren(...models.map(opt));
+  $("aiModel").value = SETTINGS.ai_model;
+  $("aiCmpModel").replaceChildren(...models.filter((m) => m.id !== SETTINGS.ai_model).map((m) => el("option", { value: m.id, text: m.name })));
+  $("aiAuto").checked = !!SETTINGS.ai_auto;
+  $("aiKey").value = "";
+  if (SETTINGS.ai_key_from_env) {
+    $("aiKey").disabled = true; $("aiKey").placeholder = "set by ANTHROPIC_API_KEY on the server";
+  } else {
+    $("aiKey").disabled = false;
+    $("aiKey").placeholder = SETTINGS.ai_key_hint ? `saved (${SETTINGS.ai_key_hint}); type a new one to replace it` : "sk-ant-…";
+  }
+  $("aiClear").hidden = !SETTINGS.ai_key_hint || SETTINGS.ai_key_from_env;
+  refreshAi();
+}
+async function aiRun(limit) {
+  if (!(await saveSettings())) return;
+  try { await api("/api/ai/run", { method: "POST", body: JSON.stringify({ limit }) }); toast("Tagging started"); refreshAi(); refreshStatus(); }
+  catch (e) { toast(e.message); }
+}
+async function showCompare() {
+  const model = $("aiCmpModel").value;
+  let r;
+  try { r = await api(`/api/ai/compare?${new URLSearchParams({ model })}`); } catch (e) { toast(e.message); return; }
+  if (!r.rows.length) { toast("Nothing to compare yet: press Compare on 20 first."); return; }
+  const sum = (k) => r.rows.reduce((x, row) => x + row[k].cost, 0);
+  const cell = (c) => el("td", {}, el("div", { text: c.description }),
+    el("div", { class: "chips tags" }, c.tags.map((t) => el("span", { class: "chip tag", text: t }))));
+  const t = el("table", { class: "cmp-table" },
+    el("tr", {}, el("th", { text: "Picture" }), el("th", { text: `${r.a.name} · ${money(sum("a"))}` }), el("th", { text: `${r.b.name} · ${money(sum("b"))}` })),
+    r.rows.map((row) => el("tr", {},
+      el("td", {}, el("img", { src: `/api/thumbs/${row.image}`, alt: "", loading: "lazy" }), el("div", { class: "ai-by", text: row.file || "" })),
+      cell(row.a), cell(row.b))));
+  $("cmpTitle").textContent = `${r.a.name} vs ${r.b.name}`;
+  $("cmpBody").replaceChildren(el("p", { class: "note", text: `${r.rows.length} pictures. Search keeps using the model picked in Settings.` }), t);
+  $("cmpDlg").showModal();
+}
+
 // ---------- settings ----------
 let pickCurrent = "";
 let draftRoots = [];
@@ -383,6 +522,7 @@ async function openSettings() {
   $("myPrefix").value = LS.prefix;
   $("serverPrefix").textContent = (SETTINGS.path_maps[0] && SETTINGS.path_maps[0].pc) || "(no PL_PATHS set)";
   $("saveMsg").textContent = SETTINGS.path_maps.length ? "" : "No drives mapped: set PL_PATHS and mount your model folder in the compose file.";
+  fillAiSettings();
   await pick("");
   await refreshStatus();
   $("settings").showModal();
@@ -421,7 +561,9 @@ async function saveSettings() {
   try {
     SETTINGS = { ...SETTINGS, ...(await api("/api/settings", { method: "PUT", body: JSON.stringify({
       scan_roots: draftRoots, scan_interval_min: Number($("interval").value || 0), slicer_for_family: slicer,
-      show_other_files: $("showOther").checked }) })) };
+      show_other_files: $("showOther").checked, ai_model: $("aiModel").value || undefined,
+      ai_auto: $("aiAuto").checked, ai_api_key: $("aiKey").disabled ? "" : $("aiKey").value.trim() }) })) };
+    fillAiSettings();
     syncTypeFilter();
     refresh();
     $("saveMsg").textContent = "Saved.";
@@ -611,6 +753,26 @@ function init() {
     try { await api("/api/scan", { method: "POST" }); toast("Scan started"); refreshStatus(); } catch (e) { toast(e.message); }
   });
   $("scanStop").addEventListener("click", async () => { await api("/api/scan/stop", { method: "POST" }); toast("Stopping…"); });
+  $("aiRun50").addEventListener("click", () => aiRun(50));
+  $("aiRunAll").addEventListener("click", () => aiRun(null));
+  $("aiStop").addEventListener("click", async () => { await api("/api/ai/stop", { method: "POST" }); toast("Stopping…"); });
+  $("aiTest").addEventListener("click", async () => {
+    if (!(await saveSettings())) return;
+    try { const r = await api("/api/ai/test", { method: "POST" }); toast(`Key works (${r.model})`); } catch (e) { toast(e.message); }
+  });
+  $("aiClear").addEventListener("click", async () => {
+    try { SETTINGS = { ...SETTINGS, ...(await api("/api/settings", { method: "PUT", body: JSON.stringify({ ai_clear_key: true }) })) }; fillAiSettings(); toast("Key removed"); }
+    catch (e) { toast(e.message); }
+  });
+  $("aiModel").addEventListener("change", () => {
+    $("aiCmpModel").replaceChildren(...(SETTINGS.ai_models || []).filter((m) => m.id !== $("aiModel").value).map((m) => el("option", { value: m.id, text: m.name })));
+  });
+  $("aiCmp").addEventListener("click", async () => {
+    if (!(await saveSettings())) return;
+    try { await api("/api/ai/compare", { method: "POST", body: JSON.stringify({ model: $("aiCmpModel").value, n: 20 }) }); toast("Comparing… press Show comparison when it's done"); refreshAi(); refreshStatus(); }
+    catch (e) { toast(e.message); }
+  });
+  $("aiCmpShow").addEventListener("click", showCompare);
 
   for (const fam of ["Bambu", "Elegoo", "Snapmaker", "Flashforge", "Anycubic"]) $("family").append(el("option", { value: fam, text: fam }));
   api("/api/settings").then((s) => { SETTINGS = s; syncTypeFilter(); refresh(); }).catch((e) => toast(e.message));

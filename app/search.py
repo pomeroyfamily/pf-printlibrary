@@ -15,7 +15,7 @@ import json
 import threading
 from dataclasses import dataclass
 
-from . import names
+from . import ai, names
 from .db import Database
 
 MAX_GROUPS = 200
@@ -58,8 +58,8 @@ class Vocabulary:
         with self._lock:
             if key != self._stamp:
                 vocab: set[str] = set()
-                for r in self.db.query("SELECT text FROM files_fts"):
-                    vocab.update(w for w in r["text"].split() if len(w) >= 3 and not w.isdigit())
+                for r in self.db.query("SELECT text FROM files_fts UNION ALL SELECT text FROM tags_fts"):
+                    vocab.update(w for w in r["text"].replace("|", " ").split() if len(w) >= 3 and not w.isdigit())
                 self._words = sorted(vocab)
                 self._stamp = key
             return self._words
@@ -69,22 +69,30 @@ def _fts_query(word: str) -> str:
     return '"' + word.replace('"', '""') + '"'
 
 
-def _candidates(db: Database, qwords: list[str], include_missing: bool) -> list[_Hit]:
-    """Files whose searchable text contains every word (as a substring)."""
+def _candidates(db: Database, qwords: list[str], include_missing: bool, table: str = "files_fts") -> list[_Hit]:
+    """Files whose searchable text (or AI/own tags, table='tags_fts') contains every word (as a substring)."""
     long = [w for w in qwords if len(w) >= 3]
     short = [w for w in qwords if len(w) < 3]
     status = "" if include_missing else "AND f.status != 'missing'"
     if long:
         match = " AND ".join(_fts_query(w) for w in long)
-        rows = db.query(f"SELECT t.rowid AS id, t.text AS text FROM files_fts t JOIN files f ON f.id = t.rowid "
-                        f"WHERE files_fts MATCH ? {status}", (match,))
+        rows = db.query(f"SELECT t.rowid AS id, t.text AS text FROM {table} t JOIN files f ON f.id = t.rowid "
+                        f"WHERE {table} MATCH ? {status}", (match,))
     else:
-        rows = db.query(f"SELECT t.rowid AS id, t.text AS text FROM files_fts t JOIN files f ON f.id = t.rowid "
+        rows = db.query(f"SELECT t.rowid AS id, t.text AS text FROM {table} t JOIN files f ON f.id = t.rowid "
                         f"WHERE 1=1 {status}")
     hits = [_Hit(r["id"], r["text"]) for r in rows]
     if short:  # 1-2 letter words: trigram can't index them; check whole words
-        hits = [h for h in hits if all(w in h.text.split() for w in short)]
+        hits = [h for h in hits if all(w in h.text.replace("|", " ").split() for w in short)]
     return hits
+
+
+def _all_candidates(db: Database, qwords: list[str], include_missing: bool) -> tuple[list[_Hit], set[int]]:
+    """Name/folder hits plus tag hits; returns (hits, ids found only through tags)."""
+    text = _candidates(db, qwords, include_missing)
+    ids = {h.id for h in text}
+    tag_only = [h for h in _candidates(db, qwords, include_missing, "tags_fts") if h.id not in ids]
+    return text + tag_only, {h.id for h in tag_only}
 
 
 def search(db: Database, vocab: Vocabulary, q: str, *, include_missing: bool = False,
@@ -93,7 +101,7 @@ def search(db: Database, vocab: Vocabulary, q: str, *, include_missing: bool = F
     if not qwords:
         return {"query": q, "groups": [], "total_files": 0, "corrected": None}
 
-    hits = _candidates(db, qwords, include_missing)
+    hits, tag_only = _all_candidates(db, qwords, include_missing)
     corrected = None
     if not hits:
         fixed = []
@@ -105,7 +113,7 @@ def search(db: Database, vocab: Vocabulary, q: str, *, include_missing: bool = F
             close = difflib.get_close_matches(w, vocab_words, n=1, cutoff=0.8)
             fixed.append(close[0] if close else w)
         if fixed != qwords:
-            hits = _candidates(db, fixed, include_missing)
+            hits, tag_only = _all_candidates(db, fixed, include_missing)
             if hits:
                 corrected = " ".join(fixed)
                 qwords = fixed
@@ -127,8 +135,13 @@ def search(db: Database, vocab: Vocabulary, q: str, *, include_missing: bool = F
     if not db.get_settings().get("show_other_files"):
         rows = [r for r in rows if r["ext"] in MODEL_EXTS]
 
+    text_ids = set(tier) - tag_only
     groups = group_rows(db, rows, tier, qwords)
-    groups.sort(key=lambda g: (g["tier"], -g["name_hit"], 0 if g["thumb"] else 1, -g["newest"]))
+    for g in groups:
+        g["tag_only"] = not any(f["id"] in text_ids for f in g["files"])
+        if g["tag_only"] and g.get("ai"):
+            g["matched"] = ai.matched_tags(g["ai"]["tags"], qwords)
+    groups.sort(key=lambda g: (g["tier"], -g["name_hit"], g["tag_only"], 0 if g["thumb"] else 1, -g["newest"]))
     total = sum(len(g["files"]) for g in groups)
     return {"query": q, "groups": groups[offset:offset + limit], "offset": offset, "total_groups": len(groups),
             "total_files": total,
@@ -172,6 +185,7 @@ def group_rows(db: Database, rows, tier: dict[int, int] | None = None,
                           f"({','.join('?' * len(chunk))}) GROUP BY hash", tuple(chunk)):
             dup[d["hash"]] = d["n"]
 
+    tags = ai.tags_for_rows(db, [r for rs in by_key.values() for r in rs])
     out = []
     for (root, folder, stem), rs in by_key.items():
         if not rs:
@@ -205,6 +219,8 @@ def group_rows(db: Database, rows, tier: dict[int, int] | None = None,
             "designer": next((r["designer"] for r in rs if r["designer"]), None),
             "designer_id": next((r["designer_id"] for r in rs if r["designer_id"]), None),
             "files": [file_dict(r, dup.get(r["hash"], 1)) for r in rs],
+            "ai": ai.group_tags(tags, [r["id"] for r in rs],
+                                next((r["id"] for r in rs if r["thumb"]), rs[0]["id"])),
         })
     return out
 

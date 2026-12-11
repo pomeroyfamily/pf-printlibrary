@@ -94,6 +94,22 @@
       <p class="note">Windows PC: <a href="/helper/install.ps1" download>download the helper installer</a>, then right-click it &gt; Run with PowerShell. Run it again after installing a new slicer.</p>
     </section>
 
+    <section class="sec" id="aiSec">
+      <h3>AI tags</h3>
+      <p class="note">Claude looks at each model's picture and writes a one-line description and search tags. Each unique picture is sent once; your own tag edits are always kept.</p>
+      <label class="field"><span>API key</span><small id="aiKeyNote">Create one at console.anthropic.com (API keys). It's stored on this server and never shown again.</small>
+        <input id="aiKey" type="password" autocomplete="off" spellcheck="false" placeholder="sk-ant-…"></label>
+      <div class="row-actions left"><button type="button" id="aiTest" class="btn sm">Save &amp; test key</button><button type="button" id="aiClear" class="btn sm ghost">Remove key</button></div>
+      <label class="field"><span>AI model</span><small>Used for new tags. Each model's tags are kept, so you can switch back.</small>
+        <select id="aiModel"></select></label>
+      <label class="follow-check"><input id="aiAuto" type="checkbox"> Tag new files after each scan
+        <small class="muted">Only pictures not tagged yet; a few cents per hundred models.</small></label>
+      <div id="aiInfo" class="scan-info"></div>
+      <div class="row-actions left"><button type="button" id="aiRun50" class="btn">Tag 50</button><button type="button" id="aiRunAll" class="btn primary">Tag everything</button><button type="button" id="aiStop" class="btn">Stop</button></div>
+      <p class="note">Compare: run another AI model on the 20 most recently tagged pictures and see both side by side.</p>
+      <div class="row-actions left"><select id="aiCmpModel" class="tool-btn" aria-label="Model to compare with"></select><button type="button" id="aiCmp" class="btn">Compare on 20</button><button type="button" id="aiCmpShow" class="btn ghost">Show comparison</button></div>
+    </section>
+
     <section class="sec">
       <h3>Scanning</h3>
       <div class="row-actions"><button type="button" id="scanNow" class="btn primary">Scan now</button><button type="button" id="scanStop" class="btn">Stop</button></div>
@@ -112,6 +128,11 @@
 <dialog class="sheet wide" id="fileDlg" aria-labelledby="fileTitle">
   <div class="sheet-head"><h2 id="fileTitle"></h2><button type="button" class="icon-btn" data-close aria-label="Close">✕</button></div>
   <div class="sheet-body" id="fileBody"></div>
+</dialog>
+
+<dialog class="sheet wide" id="cmpDlg" aria-labelledby="cmpTitle">
+  <div class="sheet-head"><h2 id="cmpTitle">Compare AI models</h2><button type="button" class="icon-btn" data-close aria-label="Close">✕</button></div>
+  <div class="sheet-body" id="cmpBody"></div>
 </dialog>
 
 <div id="toast" class="toast" role="status" hidden></div>

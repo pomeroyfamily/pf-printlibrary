@@ -137,6 +137,7 @@ class Scanner:
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         self.progress: dict = {"running": False}
+        self.on_done = None   # called after every scan (AI tags hook in here)
 
     # -- control ------------------------------------------------------------------------------------------
     def start(self) -> bool:
@@ -179,6 +180,11 @@ class Scanner:
                         (time.time(), status, p["seen"], p["added"], p["changed"], p["missing"], p["errors"],
                          message, scan_id))
         self.progress = {**p, "running": False, "status": status, "current": None}
+        if self.on_done:
+            try:
+                self.on_done(status)
+            except Exception:
+                log.exception("after-scan hook failed")
 
     def _run(self) -> None:
         settings = self.db.get_settings()

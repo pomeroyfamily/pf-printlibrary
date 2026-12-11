@@ -83,6 +83,11 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "show_other_files": False,
     # file types to catalog (zip and pdf: by name only, never opened)
     "extensions": ["3mf", "stl", "obj", "step", "stp", "zip", "pdf"],
+    # AI tags
+    "ai_model": "claude-haiku-5-5",
+    "ai_api_key": "",            # never sent back to the browser
+    "ai_auto": False,            # tag new files after each scan
+    "ai_concurrency": 3,         # requests at a time
 }
 
 
