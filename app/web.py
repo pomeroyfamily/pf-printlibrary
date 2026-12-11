@@ -73,7 +73,12 @@ def create_app(cfg: Config | None = None) -> FastAPI:
     # ---- page -------------------------------------------------------------------------------------------
     @app.get("/", response_class=HTMLResponse)
     def index():
-        return HTMLResponse((STATIC / "index.html").read_text(encoding="utf-8"))
+        # stamp the version on our own files so browsers fetch new ones after an update
+        html = (STATIC / "index.html").read_text(encoding="utf-8")
+        for name in ("app.css", "app.js", "theme.js", "icon.svg"):
+            html = html.replace(f"/static/{name}", f"/static/{name}?v={__version__}")
+        html = html.replace("</h1>", f'</h1><!-- v{__version__} -->', 1)
+        return HTMLResponse(html, headers={"Cache-Control": "no-cache"})
 
     app.mount("/static", StaticFiles(directory=STATIC), name="static")
 

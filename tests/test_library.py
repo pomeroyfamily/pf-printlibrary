@@ -182,6 +182,8 @@ def test_page_and_guard(client):
     r = client.get("/")
     assert r.status_code == 200 and "Print Library" in r.text
     assert "content-security-policy" in r.headers
+    from app import __version__
+    assert f"/static/app.js?v={__version__}" in r.text and r.headers["cache-control"] == "no-cache"
     assert client.get("/", headers={"host": "evil.example.com"}).status_code == 421
     assert client.post("/api/scan", headers={"origin": "http://evil.example.com"}).status_code == 403
 

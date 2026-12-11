@@ -246,12 +246,13 @@ async function refreshStatus() {
     const btn = $("statusBtn");
     const total = Object.values(s.counts).reduce((a, b) => a + b, 0) - (s.counts.missing || 0);
     btn.classList.remove("off");
+    btn.title = `Print Library v${s.version}: scan status`;
     if (p.running) {
       $("statusText").textContent = `Scanning… ${p.seen.toLocaleString()} found, ${(p.added + p.changed).toLocaleString()} read`;
       btn.classList.add("busy");
     } else {
       const last = s.scans[0];
-      $("statusText").textContent = `${total.toLocaleString()} files${last && last.finished ? " · scanned " + fmtAgo(last.finished) : ""}`;
+      $("statusText").textContent = `${total.toLocaleString()} files${last && last.finished ? " · scanned " + fmtAgo(last.finished) : ""} · v${s.version}`;
       btn.classList.remove("busy");
     }
     renderScanInfo(s);
