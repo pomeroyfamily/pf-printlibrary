@@ -318,3 +318,8 @@ dialog::backdrop { background: rgb(10 14 18 / .45); }
 .chip[hidden] { display: none; }
 .cmp-table td:first-child, .cmp-table th:first-child { width: 120px; }
 .cmp-table td:first-child .ai-by { overflow-wrap: anywhere; }
+.card .by { font-size: 13px; font-weight: 600; color: var(--muted); margin-top: -4px; }
+.card .desc { font-size: 13px; display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.chips.facts .chip { font-weight: 600; }
+.chip.warn { color: var(--paused); border-color: var(--paused); }
+.aliases { width: 100%; border: 1px solid var(--line); background: var(--surface); color: var(--ink); border-radius: 8px; padding: 8px 10px; font: inherit; font-size: 14px; resize: vertical; }

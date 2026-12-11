@@ -28,7 +28,8 @@ log = logging.getLogger("printlibrary.ai")
 
 API_URL = os.environ.get("PL_AI_URL", "https://api.anthropic.com/v1/messages")
 API_VERSION = "2023-06-01"
-PROMPT_VER = 1
+PROMPT_VER = 2
+CATEGORIES = ["figure", "functional", "decor", "toy", "gaming", "cosplay", "jewelry", "other"]
 MODEL_EXTS = ("3mf", "stl", "obj")
 
 # price per million tokens (input, output), checked 2026-12-10
@@ -39,33 +40,51 @@ MODELS = [
 ]
 MODEL_BY_ID = {m["id"]: m for m in MODELS}
 
-SYSTEM = """You tag 3D-printable models for a maker's private file library so he can find them by searching.
+SYSTEM = """You catalog 3D-printable models for a maker's private file library so he can find them by searching.
 You get one picture of the model (a slicer plate render, a drawn preview of the mesh, or a photo of the print) and
-its file name and folder. The picture is the main evidence; names are hints and may be download IDs or unrelated.
-Ignore the build plate, grid, and slicer UI in renders.
+its file name and folder path. The picture is the main evidence; names are hints and may be download IDs or
+unrelated. Ignore the build plate, grid, and slicer UI in renders.
 
 Record:
-- description: one plain sentence saying what the model is (e.g. "A castle-shaped dice tower with a ramp and tray.").
+- title: a short, clean name for the model as a person would say it ("Border Collie Head (Tipped Ears)").
+  Use the file name's wording when it's meaningful; otherwise name what you see.
+- description: one plain sentence saying what the model is ("A castle-shaped dice tower with a ramp and tray.").
   If you can't tell what it is, say so briefly.
 - tags: 5 to 15 lowercase search terms, most important first:
   * what it is, in the words people search ("dice tower", "planter", "articulated dragon", "keychain")
   * common synonyms and the broader kind ("dice roller"; "dog" plus the breed; "animal")
   * use or theme when clear ("tabletop gaming", "halloween", "desk organizer", "wall art", "cosplay")
   * notable traits visible in the picture ("multicolor", "pre-painted", "print in place", "flexi", "low poly")
-  * a character or franchise only if clearly recognizable
-- Never tag printer brands, slicers, file formats, "3d print", "model", "stl", or the designer's name.
-- A part of something (a single leg, a base) gets tags for the whole thing plus "part"."""
+  * a character or franchise only if clearly recognizable, plus its common abbreviation if it has one
+    ("how to train your dragon" + "httyd", "magic the gathering" + "mtg", "dungeons and dragons" + "dnd")
+  Never tag printer brands, slicers, file formats, "3d print", "model", "stl", or the creator's name.
+- category: the best single fit from the list.
+- is_part / part_of: true if the picture shows only a piece of something larger (a head, a leg, a base, one
+  accessory), and part_of names the whole thing ("border collie figure"). False and empty for a complete model.
+- creator: the designer or shop that made the model, only if the folder path or file name names one (for example
+  a folder like "Patreon/Some Designer/2026-07", or "by Name" in the file name). Folders for months, sizes, printers
+  or formats are not creators. Empty if not shown; never guess.
+- unclear: true if the picture is empty, too small, or doesn't show what the model is.
+- mature: true for gore, nudity, sexual or crude adult content. Horror characters or toy weapons alone are not."""
 
 TOOL = {
-    "name": "record_tags",
-    "description": "Record the description and search tags for this 3D model.",
+    "name": "record_model",
+    "description": "Record the catalog entry for this 3D model.",
     "input_schema": {
         "type": "object",
         "properties": {
+            "title": {"type": "string"},
             "description": {"type": "string", "description": "One sentence: what the model is."},
             "tags": {"type": "array", "items": {"type": "string"}, "description": "5-15 lowercase search terms."},
+            "category": {"type": "string", "enum": CATEGORIES},
+            "is_part": {"type": "boolean"},
+            "part_of": {"type": "string"},
+            "creator": {"type": "string"},
+            "unclear": {"type": "boolean"},
+            "mature": {"type": "boolean"},
         },
-        "required": ["description", "tags"],
+        "required": ["title", "description", "tags", "category", "is_part", "part_of", "creator", "unclear",
+                     "mature"],
     },
 }
 
@@ -76,6 +95,7 @@ CREATE TABLE IF NOT EXISTS ai_captions (
     prompt_ver  INTEGER NOT NULL,
     description TEXT,
     tags        TEXT,                       -- JSON list
+    extra       TEXT,                       -- JSON: title, category, is_part, part_of, creator, unclear, mature
     error       TEXT,
     in_tokens   INTEGER,
     out_tokens  INTEGER,
@@ -103,6 +123,9 @@ class AIError(Exception):
 def init_schema(db: Database) -> None:
     with db._lock:
         db.conn.executescript(SCHEMA)
+        cols = {r[1] for r in db.conn.execute("PRAGMA table_info(ai_captions)")}
+        if "extra" not in cols:
+            db.conn.execute("ALTER TABLE ai_captions ADD COLUMN extra TEXT")
 
 
 def clean_tag(t: str) -> str:
@@ -151,7 +174,17 @@ def call_claude(api_key: str, model: str, image_webp: bytes, context: str, timeo
         if t and t not in seen:
             seen.add(t)
             tags.append(t)
-    return {"description": str(out.get("description") or "").strip()[:300], "tags": tags[:20],
+    cat = str(out.get("category") or "").lower()
+    extra = {
+        "title": str(out.get("title") or "").strip()[:120],
+        "category": cat if cat in CATEGORIES else "other",
+        "is_part": bool(out.get("is_part")),
+        "part_of": str(out.get("part_of") or "").strip()[:120] if out.get("is_part") else "",
+        "creator": str(out.get("creator") or "").strip()[:80],
+        "unclear": bool(out.get("unclear")),
+        "mature": bool(out.get("mature")),
+    }
+    return {"description": str(out.get("description") or "").strip()[:300], "tags": tags[:20], "extra": extra,
             "in_tokens": int(usage.get("input_tokens") or 0), "out_tokens": int(usage.get("output_tokens") or 0)}
 
 
@@ -199,6 +232,7 @@ def captions_for(db: Database, images: set[str], model: str) -> dict[str, dict]:
                       or (r["model"] == cur["model"] and r["prompt_ver"] >= cur["prompt_ver"]))
             if better:
                 out[r["image"]] = {"description": r["description"], "tags": json.loads(r["tags"] or "[]"),
+                                   "extra": json.loads(r["extra"] or "{}"),
                                    "model": r["model"], "prompt_ver": r["prompt_ver"]}
     return out
 
@@ -234,6 +268,7 @@ def tags_for_rows(db: Database, rows) -> dict[int, dict]:
             continue
         ai_tags = cap["tags"] if cap else []
         out[r["id"]] = {"description": cap["description"] if cap else None, "tags": apply_edits(ai_tags, ed),
+                        **(cap["extra"] if cap else {}),
                         "mine": [t for t, a in ed.items() if a == "add"],
                         "model": cap["model"] if cap else None,
                         "model_name": MODEL_BY_ID.get(cap["model"], {}).get("name", cap["model"]) if cap else None}
@@ -255,8 +290,20 @@ def group_tags(per_file: dict[int, dict], file_ids: list[int], first_id: int | N
             count[t] = count.get(t, 0) + 1
             order.setdefault(t, n)
     tags = sorted(count, key=lambda t: (-count[t], order[t]))
+    cats: dict[str, int] = {}
+    for h in have:
+        if h.get("category"):
+            cats[h["category"]] = cats.get(h["category"], 0) + 1
     return {"description": lead.get("description"), "tags": tags,
             "mine": sorted({t for h in have for t in h["mine"]}),
+            "title": lead.get("title") or "",
+            "category": max(cats, key=lambda c: (cats[c], c == lead.get("category"))) if cats else None,
+            "creator": next((h["creator"] for h in [lead, *have] if h.get("creator")), ""),
+            # a model is a part only if every tagged file says so (a full 3MF next to its parts = the whole)
+            "is_part": all(h.get("is_part") for h in have if "is_part" in h) and any("is_part" in h for h in have),
+            "part_of": lead.get("part_of") or next((h["part_of"] for h in have if h.get("part_of")), ""),
+            "unclear": all(h.get("unclear") for h in have if "unclear" in h) and any("unclear" in h for h in have),
+            "mature": any(h.get("mature") for h in have),
             "model": lead.get("model"), "model_name": lead.get("model_name")}
 
 
@@ -277,7 +324,8 @@ def reindex(db: Database, file_ids: list[int] | None = None) -> int:
         else:
             db.conn.executemany("DELETE FROM tags_fts WHERE rowid=?", [(r["id"],) for r in rows])
         db.conn.executemany("INSERT INTO tags_fts(rowid, text) VALUES(?, ?)",
-                            [(fid, " | ".join(t["tags"])) for fid, t in tags.items() if t["tags"]])
+                            [(fid, " | ".join([*t["tags"], *(x.lower() for x in (t.get("title"), t.get("creator")) if x)]))
+                             for fid, t in tags.items() if t["tags"] or t.get("title")])
     return len(tags)
 
 
@@ -426,7 +474,7 @@ class Tagger:
     def _one(self, key: str, model: str, image: str, ctx: dict) -> AIError | None:
         path = self.thumbs_dir / image
         context = (f"File name: {ctx['name']}\n"
-                   f"Folder: {'/'.join(p for p in [ctx['root'].rsplit('/', 1)[-1], ctx['folder']] if p)}")
+                   f"Folder: {'/'.join(p for p in [ctx['root'].rstrip('/'), ctx['folder']] if p)}")
         err: AIError | None = None
         res = None
         for attempt in range(5):
@@ -447,10 +495,10 @@ class Tagger:
                 break
         now = time.time()
         if res is not None:
-            self.db.execute("INSERT OR REPLACE INTO ai_captions(image, model, prompt_ver, description, tags, error, "
-                            "in_tokens, out_tokens, created) VALUES(?, ?, ?, ?, ?, NULL, ?, ?, ?)",
+            self.db.execute("INSERT OR REPLACE INTO ai_captions(image, model, prompt_ver, description, tags, extra, "
+                            "error, in_tokens, out_tokens, created) VALUES(?, ?, ?, ?, ?, ?, NULL, ?, ?, ?)",
                             (image, model, PROMPT_VER, res["description"], json.dumps(res["tags"]),
-                             res["in_tokens"], res["out_tokens"], now))
+                             json.dumps(res.get("extra") or {}), res["in_tokens"], res["out_tokens"], now))
             self.progress["cost"] = self.progress.get("cost", 0) + cost(model, res["in_tokens"], res["out_tokens"])
         elif err is not None and err.status not in (401, 403):
             self.db.execute("INSERT OR REPLACE INTO ai_captions(image, model, prompt_ver, error, created) "
@@ -480,8 +528,8 @@ class Tagger:
     def compare(self, model_a: str, model_b: str, limit: int = 40) -> list[dict]:
         """Pictures tagged by both AI models (same prompt version), with each one's result."""
         rows = self.db.query(
-            "SELECT a.image, a.description AS da, a.tags AS ta, a.in_tokens AS ia, a.out_tokens AS oa, "
-            "b.description AS db, b.tags AS tb, b.in_tokens AS ib, b.out_tokens AS ob, b.created "
+            "SELECT a.image, a.description AS da, a.tags AS ta, a.extra AS ea, a.in_tokens AS ia, a.out_tokens AS oa, "
+            "b.description AS db, b.tags AS tb, b.extra AS eb, b.in_tokens AS ib, b.out_tokens AS ob, b.created "
             "FROM ai_captions a JOIN ai_captions b ON b.image = a.image AND b.prompt_ver = a.prompt_ver "
             "WHERE a.model=? AND b.model=? AND a.prompt_ver=? AND a.error IS NULL AND b.error IS NULL "
             "ORDER BY b.created DESC LIMIT ?", (model_a, model_b, PROMPT_VER, limit))
@@ -489,9 +537,9 @@ class Tagger:
         for r in rows:
             f = self.db.one("SELECT name FROM files WHERE thumb=? OR thumbs LIKE ? LIMIT 1", (r["image"], f'%{r["image"]}%'))
             out.append({"image": r["image"], "file": f["name"] if f else None,
-                        "a": {"description": r["da"], "tags": json.loads(r["ta"] or "[]"),
+                        "a": {"description": r["da"], "tags": json.loads(r["ta"] or "[]"), **json.loads(r["ea"] or "{}"),
                               "cost": cost(model_a, r["ia"] or 0, r["oa"] or 0)},
-                        "b": {"description": r["db"], "tags": json.loads(r["tb"] or "[]"),
+                        "b": {"description": r["db"], "tags": json.loads(r["tb"] or "[]"), **json.loads(r["eb"] or "{}"),
                               "cost": cost(model_b, r["ib"] or 0, r["ob"] or 0)}})
         return out
 

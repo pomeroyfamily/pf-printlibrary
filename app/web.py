@@ -35,6 +35,8 @@ class SettingsIn(BaseModel):
     ai_clear_key: bool | None = None
     ai_auto: bool | None = None
     ai_concurrency: int | None = None
+    hide_mature: bool | None = None
+    search_aliases: list[list[str]] | None = None
 
 
 class AiRunIn(BaseModel):
@@ -117,17 +119,18 @@ def create_app(cfg: Config | None = None) -> FastAPI:
 
     # ---- search / browse --------------------------------------------------------------------------------
     @app.get("/api/search")
-    def api_search(q: str = "", family: str | None = None, ext: str | None = None, missing: bool = False,
-                   offset: int = Query(0, ge=0), limit: int = Query(60, ge=1, le=200)):
+    def api_search(q: str = "", family: str | None = None, ext: str | None = None, kind: str | None = None,
+                   missing: bool = False, offset: int = Query(0, ge=0), limit: int = Query(60, ge=1, le=200)):
         res = search(db, vocab, q, include_missing=missing, family=family or None, ext=ext or None,
-                     offset=offset, limit=limit)
+                     kind=kind or None, offset=offset, limit=limit)
         res["groups"] = decorate(res["groups"])
         return res
 
     @app.get("/api/browse")
-    def api_browse(sort: str = "newest", family: str | None = None, ext: str | None = None,
+    def api_browse(sort: str = "newest", family: str | None = None, ext: str | None = None, kind: str | None = None,
                    offset: int = Query(0, ge=0), limit: int = Query(60, ge=1, le=200)):
-        res = browse(db, sort=sort, family=family or None, ext=ext or None, offset=offset, limit=limit)
+        res = browse(db, sort=sort, family=family or None, ext=ext or None, kind=kind or None,
+                     offset=offset, limit=limit)
         res["groups"] = decorate(res["groups"])
         return res
 
@@ -207,7 +210,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         s["ai_key_hint"] = ("…" + key[-4:]) if len(key) > 8 else ("set" if key else "")
         s["ai_key_from_env"] = bool(tagger.env_key)
         defaults = {k: v for k, v in DEFAULT_SETTINGS.items() if k != "ai_api_key"}
-        return {**s, "ai_models": ai.MODELS, "path_maps": [{"pc": m.pc, "server": m.server} for m in cfg.path_maps],
+        return {**s, "ai_models": ai.MODELS, "ai_categories": ai.CATEGORIES, "path_maps": [{"pc": m.pc, "server": m.server} for m in cfg.path_maps],
                 "defaults": defaults,
                 "scan_roots_pc": [cfg.to_pc(r) for r in s["scan_roots"]]}
 
@@ -236,6 +239,9 @@ def create_app(cfg: Config | None = None) -> FastAPI:
             upd["scan_interval_min"] = max(0.0, float(upd["scan_interval_min"]))
         if "extensions" in upd:
             upd["extensions"] = sorted({e.lower().lstrip(".").strip() for e in upd["extensions"] if e.strip()})
+        if "search_aliases" in upd:
+            upd["search_aliases"] = [[a.strip(), b.strip()] for a, b in
+                                     (p for p in upd["search_aliases"] if len(p) == 2) if a.strip() and b.strip()]
         if upd.get("ai_model") and upd["ai_model"] not in ai.MODEL_BY_ID:
             raise HTTPException(400, f"Unknown AI model {upd['ai_model']!r}")
         if "ai_concurrency" in upd:

@@ -22,8 +22,12 @@ def fake_call(calls):
             desc = "Something."
         if model != "claude-haiku-5-5":
             tags = tags + ["from " + model]
-        return {"description": desc, "tags": [ai.clean_tag(t) for t in dict.fromkeys(tags)], "in_tokens": 1000,
-                "out_tokens": 100}
+        extra = {"title": "Trash Bandit" if "raccoon" in name else "", "category": "gaming" if "dice" in name else "figure",
+                 "is_part": "head" in name, "part_of": "border collie figure" if "head" in name else "",
+                 "creator": "Some Designer" if "some designer" in context.lower() else "",
+                 "unclear": "dragon" in name, "mature": "myers" in name}
+        return {"description": desc, "tags": [ai.clean_tag(t) for t in dict.fromkeys(tags)], "extra": extra,
+                "in_tokens": 1000, "out_tokens": 100}
     return call
 
 
@@ -164,3 +168,28 @@ def test_auto_tag_after_scan(client, library):
         time.sleep(0.05)
     tagger.wait(10)
     assert tagger.progress["label"] == "new files" and tagger.progress["done"] >= 1
+
+
+def test_extra_fields_filters_and_search(client, library):
+    calls = setup(client, library)
+    client.put("/api/settings", json={"ai_api_key": "sk-ant-test-0000000"})
+    run(client)
+    # the AI sees the whole folder path, so it can read the creator from it
+    assert any("Patreon/Some Designer" in c[2] for c in calls)
+    b = client.get("/api/browse").json()
+    collie = next(g for g in b["groups"] if g["title"].lower().startswith("border collie pre painted"))
+    assert collie["ai"]["creator"] == "Some Designer" and collie["ai"]["category"] == "figure"
+    head = next(g for g in b["groups"] if "pointy" in g["title"].lower())
+    assert head["ai"]["is_part"] and head["ai"]["part_of"] == "border collie figure"
+    # kind filters
+    kinds = lambda k: {g["title"] for g in client.get("/api/browse", params={"kind": k}).json()["groups"]}
+    assert any("Dice Tower" in t for t in kinds("gaming")) and not any("Collie" in t for t in kinds("gaming"))
+    assert all("Collie" in t for t in kinds("part")) and kinds("part")
+    assert any("Dragon" in t or "dragon" in t for t in kinds("unclear"))
+    assert any("Myers" in t for t in kinds("mature"))
+    # AI title and creator are searchable
+    assert client.get("/api/search", params={"q": "trash bandit"}).json()["groups"][0]["ai"]["title"] == "Trash Bandit"
+    # hide mature
+    client.put("/api/settings", json={"hide_mature": True})
+    assert not any("Myers" in g["title"] for g in client.get("/api/browse").json()["groups"])
+    assert not client.get("/api/search", params={"q": "myers"}).json()["groups"]

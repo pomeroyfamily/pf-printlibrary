@@ -88,6 +88,13 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "ai_api_key": "",            # never sent back to the browser
     "ai_auto": False,            # tag new files after each scan
     "ai_concurrency": 3,         # requests at a time
+    "hide_mature": False,
+    # search shortcuts: either side finds the other ("httyd" finds "how to train your dragon" and back)
+    "search_aliases": [
+        ["HTTYD", "How to Train Your Dragon"], ["MTG", "Magic the Gathering"], ["DND", "Dungeons and Dragons"],
+        ["D&D", "Dungeons and Dragons"], ["LOTR", "Lord of the Rings"], ["TMNT", "Teenage Mutant Ninja Turtles"],
+        ["WH40K", "Warhammer 40k"],
+    ],        # leave out models the AI marked mature (gore, nudity, crude)
 }
 
 

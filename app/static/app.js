@@ -167,14 +167,23 @@ function fileCount(g) {
   for (const f of g.files) by[f.ext] = (by[f.ext] || 0) + 1;
   return Object.entries(by).map(([e, n]) => `${n} ${e.toUpperCase()}`).join(" · ");
 }
+// the name from the files, unless it's junk (download ids, "untitled") and the AI gave a better one
+function displayTitle(g) {
+  const t = g.title || "";
+  const real = t.split(/\s+/).filter((w) => /[a-z]{3,}/i.test(w) && !/^(untitled|model|print|final|new|test|copy|part|file)$/i.test(w));
+  return g.ai && g.ai.title && real.length < 2 ? g.ai.title : t;
+}
 function card(g) {
   const kind = g.files.some((f) => f.ext === "3mf") ? "3mf" : "other";
+  const a = g.ai || {};
   const c = el("article", { class: "card", "data-kind": kind, tabindex: "0", role: "button", "aria-label": `${g.title}: show files`,
     onclick: () => showModel(g),
     onkeydown: (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); showModel(g); } } },
     (() => { const v = viewer("cover", { lazy: true }); v.set(cardImages(g)); return v; })(),
     el("div", { class: "card-name" },
-      el("h3", { text: g.title }),
+      el("h3", { text: displayTitle(g), title: displayTitle(g) !== g.title ? `From the files: ${g.title}` : null }),
+      a.creator || g.designer ? el("p", { class: "by", text: `by ${a.creator || g.designer}` }) : null,
+      a.description ? el("p", { class: "desc", text: a.description }) : null,
       el("p", { class: "where", title: folderText(g), text: folderText(g) }),
       g.families.length ? el("div", { class: "chips" }, g.families.map((f) => famBadge(f))) : null,
       el("p", { class: "count", text: fileCount(g) }),
@@ -184,8 +193,19 @@ function card(g) {
 }
 
 // ---------- model sheet (the files of one model) ----------
+function aiFacts(a) {
+  // small facts line: kind · part of · creator · flags
+  if (!a || !a.model) return null;
+  const bits = [];
+  if (a.category) bits.push(el("span", { class: "chip", text: cap(a.category) }));
+  if (a.is_part) bits.push(el("span", { class: "chip", text: a.part_of ? `Part of: ${a.part_of}` : "Part of a model" }));
+  if (a.creator) bits.push(el("span", { class: "chip", text: `by ${a.creator}` }));
+  if (a.unclear) bits.push(el("span", { class: "chip warn", text: "Unclear to the AI" }));
+  if (a.mature) bits.push(el("span", { class: "chip warn", text: "Mature" }));
+  return bits.length ? el("div", { class: "chips facts" }, bits) : null;
+}
 function showModel(g) {
-  $("modelTitle").textContent = g.title;
+  $("modelTitle").textContent = displayTitle(g);
   const where = el("p", { class: "where", text: folderText(g) });
   const searchFolder = el("button", { type: "button", class: "btn sm ghost", text: "Search this folder",
     onclick: () => { $("modelDlg").close(); $("q").value = g.folder.split("/").pop() || ""; runSearch(); } });
@@ -200,7 +220,7 @@ function showModel(g) {
   const pictureOf = el("p", { class: "picture-of" });
   const rows = g.files.map((f) => fileRow(f, select));
   $("modelBody").replaceChildren(
-    el("div", { class: "sec" }, v, pictureOf, tagsBlock(g, { editable: true })),
+    el("div", { class: "sec" }, v, pictureOf, tagsBlock(g, { editable: true }), aiFacts(g.ai)),
     el("div", { class: "sec" },
       where,
       g.families.length ? el("div", { class: "chips" }, g.families.map((f) => famBadge(f))) : null,
@@ -310,16 +330,16 @@ async function loadMore() {
 
 async function runSearch() {
   const q = $("q").value.trim();
-  const family = $("family").value, ext = $("ext").value, sort = $("sort").value;
-  const key = JSON.stringify([q, family, ext, sort]);
+  const family = $("family").value, ext = $("ext").value, sort = $("sort").value, kind = $("kind").value;
+  const key = JSON.stringify([q, family, ext, sort, kind]);
   lastQuery = key;
   if (!q && VIEW !== "models") { refresh(); return; }
   $("sort").hidden = !!q;   // search results are ordered by how well they match
   $("results").hidden = false; $("tree").hidden = true; $("crumbs").hidden = true;
-  for (const id of ["family", "ext"]) $(id).hidden = false;
+  for (const id of ["family", "ext", "kind"]) $(id).hidden = false;
   urlState();
-  const url = q ? `/api/search?${new URLSearchParams({ q, family, ext })}`
-                : `/api/browse?${new URLSearchParams({ sort, family, ext })}`;
+  const url = q ? `/api/search?${new URLSearchParams({ q, family, ext, kind })}`
+                : `/api/browse?${new URLSearchParams({ sort, family, ext, kind })}`;
   try {
     const r = await api(`${url}&offset=0&limit=${PAGE}`);
     if (lastQuery !== key) return;
@@ -329,9 +349,9 @@ async function runSearch() {
     if (q) {
       $("emptyTitle").textContent = `Nothing matches “${q}”`;
       $("emptyText").textContent = "Try part of a word, or check the printer and type filters.";
-    } else if (family || ext) {
+    } else if (family || ext || kind) {
       $("emptyTitle").textContent = "No models match these filters";
-      $("emptyText").textContent = "Try All printers / All types.";
+      $("emptyText").textContent = "Try All printers / All types / All kinds.";
     } else {
       $("emptyTitle").textContent = "Nothing cataloged yet";
       $("emptyText").textContent = "Open Settings (⚙), pick the folders to scan, and press Scan now.";
@@ -358,7 +378,9 @@ async function showFile(id) {
     add("Colors", sw);
   }
   add("Built from", f.source_files.length ? f.source_files.join(", ") : null);
-  add("Designer", f.designer || (f.designer_id ? `MakerWorld user ${f.designer_id}` : null));
+  add("Designer", f.designer || (f.ai && f.ai.creator ? `${f.ai.creator} (from the folder, by AI)` : null) ||
+    (f.designer_id ? `MakerWorld user ${f.designer_id}` : null));
+  if (f.ai && f.ai.title) add("AI title", f.ai.title);
   add("Saved by", f.application ? `${f.application} (as recorded in the file)` : null);
   add("Size", fmtSize(f.size));
   add("Modified", fmtDate(f.mtime));
@@ -380,7 +402,7 @@ async function showFile(id) {
 
   const body = [];
   if (plateImages(f).length) { const v = viewer("cover big"); v.set(plateImages(f)); body.push(el("div", { class: "sec" }, v)); }
-  if (f.ai) body.push(el("div", { class: "sec" }, tagsBlock({ ai: f.ai, files: [f] }),
+  if (f.ai) body.push(el("div", { class: "sec" }, tagsBlock({ ai: f.ai, files: [f] }), aiFacts(f.ai),
     f.ai.model_name ? el("p", { class: "ai-by", text: `Description and tags by ${f.ai.model_name}${f.ai.mine.length ? " · dashed tags added by you" : ""}` }) : null));
   body.push(acts, dl);
   if (f.copies_at.length) {
@@ -469,6 +491,8 @@ function fillAiSettings() {
   $("aiModel").value = SETTINGS.ai_model;
   $("aiCmpModel").replaceChildren(...models.filter((m) => m.id !== SETTINGS.ai_model).map((m) => el("option", { value: m.id, text: m.name })));
   $("aiAuto").checked = !!SETTINGS.ai_auto;
+  $("hideMature").checked = !!SETTINGS.hide_mature;
+  $("aliases").value = (SETTINGS.search_aliases || []).map(([a, b]) => `${a} = ${b}`).join("\n");
   $("aiKey").value = "";
   if (SETTINGS.ai_key_from_env) {
     $("aiKey").disabled = true; $("aiKey").placeholder = "set by ANTHROPIC_API_KEY on the server";
@@ -490,7 +514,10 @@ async function showCompare() {
   try { r = await api(`/api/ai/compare?${new URLSearchParams({ model })}`); } catch (e) { toast(e.message); return; }
   if (!r.rows.length) { toast("Nothing to compare yet: press Compare on 20 first."); return; }
   const sum = (k) => r.rows.reduce((x, row) => x + row[k].cost, 0);
-  const cell = (c) => el("td", {}, el("div", { text: c.description }),
+  const cell = (c) => el("td", {}, c.title ? el("div", {}, el("b", { text: c.title })) : null,
+    el("div", { class: "ai-by", text: [c.category && cap(c.category), c.is_part && `part of ${c.part_of || "?"}`,
+      c.creator && `by ${c.creator}`, c.unclear && "unclear", c.mature && "mature"].filter(Boolean).join(" · ") }),
+    el("div", { text: c.description }),
     el("div", { class: "chips tags" }, c.tags.map((t) => el("span", { class: "chip tag", text: t }))));
   const t = el("table", { class: "cmp-table" },
     el("tr", {}, el("th", { text: "Picture" }), el("th", { text: `${r.a.name} · ${money(sum("a"))}` }), el("th", { text: `${r.b.name} · ${money(sum("b"))}` })),
@@ -562,7 +589,9 @@ async function saveSettings() {
     SETTINGS = { ...SETTINGS, ...(await api("/api/settings", { method: "PUT", body: JSON.stringify({
       scan_roots: draftRoots, scan_interval_min: Number($("interval").value || 0), slicer_for_family: slicer,
       show_other_files: $("showOther").checked, ai_model: $("aiModel").value || undefined,
-      ai_auto: $("aiAuto").checked, ai_api_key: $("aiKey").disabled ? "" : $("aiKey").value.trim() }) })) };
+      ai_auto: $("aiAuto").checked, hide_mature: $("hideMature").checked,
+      search_aliases: $("aliases").value.split("\n").map((l) => l.split("=")).filter((p) => p.length === 2 && p[0].trim() && p[1].trim()).map((p) => [p[0].trim(), p[1].trim()]),
+      ai_api_key: $("aiKey").disabled ? "" : $("aiKey").value.trim() }) })) };
     fillAiSettings();
     syncTypeFilter();
     refresh();
@@ -585,7 +614,7 @@ function setView(v, { path = null, keepSearch = false } = {}) {
 }
 function refresh() {
   const models = VIEW === "models" || !!$("q").value.trim();
-  for (const id of ["family", "ext"]) $(id).hidden = !models;
+  for (const id of ["family", "ext", "kind"]) $(id).hidden = !models;
   $("sort").hidden = !models || !!$("q").value.trim();
   $("crumbs").hidden = VIEW !== "folders" || models;
   $("tree").hidden = VIEW !== "list" || models;
@@ -712,6 +741,17 @@ async function showTree() {
 }
 
 // file-type filter: only 3MF / STL / OBJ unless other files are shown
+const cap = (t) => t ? t[0].toUpperCase() + t.slice(1) : t;
+function fillKinds() {
+  const k = $("kind");
+  if (k.options.length > 1) return;
+  for (const c of SETTINGS.ai_categories || []) k.append(el("option", { value: c, text: cap(c) }));
+  k.append(el("option", { disabled: true, text: "──────" }),
+    el("option", { value: "part", text: "Parts of a model" }),
+    el("option", { value: "unclear", text: "Unclear to the AI" }),
+    el("option", { value: "untagged", text: "Not tagged yet" }),
+    el("option", { value: "mature", text: "Marked mature" }));
+}
 function syncTypeFilter() {
   const other = !!(SETTINGS && SETTINGS.show_other_files);
   for (const o of $("ext").options) {
@@ -737,6 +777,7 @@ function init() {
   $("q").addEventListener("input", () => { clearTimeout(debounce); debounce = setTimeout(runSearch, 250); });
   $("family").addEventListener("change", runSearch);
   $("ext").addEventListener("change", runSearch);
+  $("kind").addEventListener("change", runSearch);
   $("sort").addEventListener("change", runSearch);
   $("moreBtn").addEventListener("click", loadMore);
   new IntersectionObserver((es) => { if (es.some((e) => e.isIntersecting)) loadMore(); },
@@ -775,7 +816,7 @@ function init() {
   $("aiCmpShow").addEventListener("click", showCompare);
 
   for (const fam of ["Bambu", "Elegoo", "Snapmaker", "Flashforge", "Anycubic"]) $("family").append(el("option", { value: fam, text: fam }));
-  api("/api/settings").then((s) => { SETTINGS = s; syncTypeFilter(); refresh(); }).catch((e) => toast(e.message));
+  api("/api/settings").then((s) => { SETTINGS = s; fillKinds(); syncTypeFilter(); refresh(); }).catch((e) => toast(e.message));
   refreshStatus();
   setInterval(async () => {
     const s = await refreshStatus();

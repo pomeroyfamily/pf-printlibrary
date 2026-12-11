@@ -95,15 +95,77 @@ def _all_candidates(db: Database, qwords: list[str], include_missing: bool) -> t
     return text + tag_only, {h.id for h in tag_only}
 
 
+def alternatives(qwords: list[str], aliases) -> list[list[str]]:
+    """Other ways to say the query: each shortcut swapped for its long form, and the long form for the shortcut."""
+    out: list[list[str]] = []
+    for pair in aliases or []:
+        if not isinstance(pair, (list, tuple)) or len(pair) != 2:
+            continue
+        a, b = names.words(str(pair[0])), names.words(str(pair[1]))
+        if not a or not b:
+            continue
+        for src, dst in ((a, b), (b, a)):
+            n = len(src)
+            for i in range(len(qwords) - n + 1):
+                if qwords[i:i + n] == src:
+                    alt = qwords[:i] + dst + qwords[i + n:]
+                    if alt != qwords and alt not in out:
+                        out.append(alt)
+    return out
+
+
+def filter_kind(db: Database, groups: list[dict], kind: str | None) -> list[dict]:
+    """AI-based filters: a category, 'part', 'unclear', 'untagged'; mature models hidden if Settings says so."""
+    if db.get_settings().get("hide_mature"):
+        groups = [g for g in groups if not (g.get("ai") or {}).get("mature")]
+    if not kind:
+        return groups
+    if kind == "untagged":
+        return [g for g in groups if not g.get("ai") or not g["ai"].get("model")]
+    if kind == "part":
+        return [g for g in groups if (g.get("ai") or {}).get("is_part")]
+    if kind == "unclear":
+        return [g for g in groups if (g.get("ai") or {}).get("unclear")]
+    if kind == "mature":
+        return [g for g in groups if (g.get("ai") or {}).get("mature")]
+    return [g for g in groups if (g.get("ai") or {}).get("category") == kind]
+
+
 def search(db: Database, vocab: Vocabulary, q: str, *, include_missing: bool = False,
-           family: str | None = None, ext: str | None = None, offset: int = 0, limit: int = 60) -> dict:
+           family: str | None = None, ext: str | None = None, kind: str | None = None,
+           offset: int = 0, limit: int = 60) -> dict:
     qwords = names.words(q)
     if not qwords:
         return {"query": q, "groups": [], "total_files": 0, "corrected": None}
 
-    hits, tag_only = _all_candidates(db, qwords, include_missing)
+    aliases = db.get_settings().get("search_aliases")
+
+    def find(words: list[str]) -> tuple[dict[int, int], set[int], list[list[str]]]:
+        """tier per file id, ids found only through tags, and the shortcut forms that were searched."""
+        hits, tag_only = _all_candidates(db, words, include_missing)
+        phrase = " ".join(words)
+        tier = {h.id: (1 if phrase in h.text else 2) for h in hits}
+        alts = alternatives(words, aliases)
+        for alt in list(alts):   # one more step: "d&d" -> "dungeons and dragons" -> "dnd"
+            alts += [a for a in alternatives(alt, aliases) if a != words and a not in alts]
+        for alt in alts:
+            alt_hits, alt_tag_only = _all_candidates(db, alt, include_missing)
+            alt_phrase = " ".join(alt)
+            for h in alt_hits:
+                t = 1 if alt_phrase in h.text else 2
+                if h.id not in tier:
+                    tier[h.id] = t
+                    if h.id in alt_tag_only:
+                        tag_only.add(h.id)
+                else:
+                    tier[h.id] = min(tier[h.id], t)
+                    if h.id not in alt_tag_only:
+                        tag_only.discard(h.id)
+        return tier, tag_only, alts
+
+    tier, tag_only, alts = find(qwords)
     corrected = None
-    if not hits:
+    if not tier:
         fixed = []
         vocab_words = vocab.words()
         for w in qwords:
@@ -113,13 +175,11 @@ def search(db: Database, vocab: Vocabulary, q: str, *, include_missing: bool = F
             close = difflib.get_close_matches(w, vocab_words, n=1, cutoff=0.8)
             fixed.append(close[0] if close else w)
         if fixed != qwords:
-            hits, tag_only = _all_candidates(db, fixed, include_missing)
-            if hits:
+            t2, to2, a2 = find(fixed)
+            if t2:
+                tier, tag_only, alts = t2, to2, a2
                 corrected = " ".join(fixed)
                 qwords = fixed
-
-    phrase = " ".join(qwords)
-    tier = {h.id: (1 if phrase in h.text else 2) for h in hits}
     if not tier:
         return {"query": q, "groups": [], "total_files": 0, "corrected": corrected}
 
@@ -140,7 +200,9 @@ def search(db: Database, vocab: Vocabulary, q: str, *, include_missing: bool = F
     for g in groups:
         g["tag_only"] = not any(f["id"] in text_ids for f in g["files"])
         if g["tag_only"] and g.get("ai"):
-            g["matched"] = ai.matched_tags(g["ai"]["tags"], qwords)
+            g["matched"] = ai.matched_tags(g["ai"]["tags"], qwords) or next(
+                (m for alt in alts if (m := ai.matched_tags(g["ai"]["tags"], alt))), [])
+    groups = filter_kind(db, groups, kind)
     groups.sort(key=lambda g: (g["tier"], -g["name_hit"], g["tag_only"], 0 if g["thumb"] else 1, -g["newest"]))
     total = sum(len(g["files"]) for g in groups)
     return {"query": q, "groups": groups[offset:offset + limit], "offset": offset, "total_groups": len(groups),
@@ -263,7 +325,7 @@ def file_dict(r, copies: int = 1) -> dict:
 
 
 def browse(db: Database, *, sort: str = "newest", family: str | None = None, ext: str | None = None,
-           offset: int = 0, limit: int = 60) -> dict:
+           kind: str | None = None, offset: int = 0, limit: int = 60) -> dict:
     """Every model in the catalog, a page at a time."""
     only = "" if db.get_settings().get("show_other_files") else "AND ext IN ('3mf','stl','obj')"
     rows = db.query(f"SELECT * FROM files WHERE status='ok' {only}")
@@ -271,7 +333,7 @@ def browse(db: Database, *, sort: str = "newest", family: str | None = None, ext
         rows = [r for r in rows if (r["printer_family"] or "").lower() == family.lower()]
     if ext:
         rows = [r for r in rows if r["ext"] == ext.lower()]
-    groups = group_rows(db, rows)
+    groups = filter_kind(db, group_rows(db, rows), kind)
     if sort == "name":
         groups.sort(key=lambda g: (g["title"].lower(), g["folder"].lower()))
     elif sort == "folder":

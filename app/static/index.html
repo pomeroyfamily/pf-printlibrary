@@ -40,6 +40,9 @@
         <option value="zip">ZIP</option>
         <option value="pdf">PDF</option>
       </select>
+      <select id="kind" class="tool-btn" aria-label="Kind (from AI tags)">
+        <option value="">All kinds</option>
+      </select>
       <select id="sort" class="tool-btn" aria-label="Sort">
         <option value="newest">Newest first</option>
         <option value="name">Name A–Z</option>
@@ -80,6 +83,12 @@
     </section>
 
     <section class="sec">
+      <h3>Search shortcuts</h3>
+      <p class="note">One per line: <b>short = long</b>. Searching either one finds both (HTTYD finds "How to Train Your Dragon" and the other way around).</p>
+      <textarea id="aliases" class="aliases" rows="6" spellcheck="false" aria-label="Search shortcuts"></textarea>
+    </section>
+
+    <section class="sec">
       <h3>Slicers</h3>
       <p class="note">The printer saved inside a 3MF decides which slicer opens it. Use the names the helper listed when you installed it.</p>
       <div id="slicerMap" class="field-grid"></div>
@@ -104,6 +113,8 @@
         <select id="aiModel"></select></label>
       <label class="follow-check"><input id="aiAuto" type="checkbox"> Tag new files after each scan
         <small class="muted">Only pictures not tagged yet; a few cents per hundred models.</small></label>
+      <label class="follow-check"><input id="hideMature" type="checkbox"> Hide mature models
+        <small class="muted">Leaves out models the AI marked as gore, nudity or crude adult content.</small></label>
       <div id="aiInfo" class="scan-info"></div>
       <div class="row-actions left"><button type="button" id="aiRun50" class="btn">Tag 50</button><button type="button" id="aiRunAll" class="btn primary">Tag everything</button><button type="button" id="aiStop" class="btn">Stop</button></div>
       <p class="note">Compare: run another AI model on the 20 most recently tagged pictures and see both side by side.</p>

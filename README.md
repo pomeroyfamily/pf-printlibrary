@@ -82,7 +82,13 @@ synonyms, so "dice roller" finds a dice tower). Cards show no tags; a search hit
 "matched: …" line. The model panel shows the description and tags (one row, "+N more"); × removes a tag, "+ tag"
 adds your own, and your edits survive later AI runs. Pick Haiku (cheap, default) or Sonnet; **Compare on 20** runs
 the other model on recent pictures and shows both side by side. Haiku should cost roughly $0.10–0.20 per 1,000 pictures
-(estimate shown before you start; actual spend shown as it runs). Only the picture, file name and folder name are sent.
+(estimate shown before you start; actual spend shown as it runs). Only the picture, file name and folder path are sent.
+
+The same request also records a clean title (shown when the file name is junk), category (the "All kinds" filter),
+whether it's a part and of what, the creator when the folder path names one, and "unclear" / "mature" flags
+(⚙ → Hide mature models).
+
+**Search shortcuts** (⚙): `HTTYD = How to Train Your Dragon` — either form finds both.
 
 ## Security
 

@@ -293,3 +293,21 @@ def test_folder_tree_drills_down(client, library):
     assert len(deep["files"]) == 5 and deep["folders"] == []
     assert deep["files"][0]["pc_path"].startswith("Y:\\3DPrint\\Patreon\\Some Designer\\2026-07\\")
     assert client.get("/api/tree", params={"path": "/etc"}).status_code == 404
+
+
+def test_search_shortcuts(client, library):
+    from tests.conftest import make_stl
+    make_stl(library / "3DPrint" / "Dump" / "HTTYD_Toothless.stl", 8)
+    make_stl(library / "3DPrint" / "Dump" / "How_to_Train_Your_Dragon_Hiccup.stl", 9)
+    make_stl(library / "3DPrint" / "Dump" / "DnD_Mimic_Chest.stl", 10)
+    scan(client, [str(library)])
+    titles = lambda q: {g["title"] for g in client.get("/api/search", params={"q": q}).json()["groups"]}
+    both = titles("httyd")
+    assert any("Toothless" in t for t in both) and any("Hiccup" in t for t in both)
+    both = titles("how to train your dragon")
+    assert any("Toothless" in t for t in both) and any("Hiccup" in t for t in both)
+    assert any("Mimic" in t for t in titles("dungeons and dragons"))
+    assert any("Mimic" in t for t in titles("d&d"))
+    # your own shortcuts replace the list
+    client.put("/api/settings", json={"search_aliases": [["TT", "Toothless"]]})
+    assert not any("Hiccup" in t for t in titles("httyd"))
