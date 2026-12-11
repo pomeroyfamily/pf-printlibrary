@@ -39,6 +39,9 @@ MODELS = [
     {"id": "claude-opus-5-5", "name": "Opus 5.5", "in": 4.00, "out": 20.00},
 ]
 MODEL_BY_ID = {m["id"]: m for m in MODELS}
+# models that accept a forced tool_choice; Sonnet 5.5 / Opus 5.5 reject it with a 400 and think by default,
+# so they get tool_choice auto + a strict tool + room for thinking
+FORCED_TOOL_OK = {"claude-haiku-5-5"}
 
 SYSTEM = """You catalog 3D-printable models for a maker's private file library so he can find them by searching.
 You get one picture of the model (a slicer plate render, a drawn preview of the mesh, or a photo of the print) and
@@ -65,7 +68,9 @@ Record:
   a folder like "Patreon/Some Designer/2026-07", or "by Name" in the file name). Folders for months, sizes, printers
   or formats are not creators. Empty if not shown; never guess.
 - unclear: true if the picture is empty, too small, or doesn't show what the model is.
-- mature: true for gore, nudity, sexual or crude adult content. Horror characters or toy weapons alone are not."""
+- mature: true for gore, nudity, sexual or crude adult content. Horror characters or toy weapons alone are not.
+
+Always answer by calling the record_model tool exactly once, with every field filled in."""
 
 TOOL = {
     "name": "record_model",
@@ -85,6 +90,7 @@ TOOL = {
         },
         "required": ["title", "description", "tags", "category", "is_part", "part_of", "creator", "unclear",
                      "mature"],
+        "additionalProperties": False,
     },
 }
 
@@ -151,12 +157,13 @@ def subject_image(r) -> str | None:
 # the API call (plain HTTPS; no SDK needed)
 # ---------------------------------------------------------------------------------------------------------
 def call_claude(api_key: str, model: str, image_webp: bytes, context: str, timeout: float = 60) -> dict:
+    forced = model in FORCED_TOOL_OK
     body = {
         "model": model,
-        "max_tokens": 400,
+        "max_tokens": 600 if forced else 4000,
         "system": SYSTEM,
-        "tools": [TOOL],
-        "tool_choice": {"type": "tool", "name": TOOL["name"]},
+        "tools": [TOOL if forced else {**TOOL, "strict": True}],
+        "tool_choice": {"type": "tool", "name": TOOL["name"]} if forced else {"type": "auto"},
         "messages": [{"role": "user", "content": [
             {"type": "image", "source": {"type": "base64", "media_type": "image/webp",
                                          "data": base64.b64encode(image_webp).decode()}},
@@ -166,7 +173,8 @@ def call_claude(api_key: str, model: str, image_webp: bytes, context: str, timeo
     data = _post(api_key, body, timeout)
     out = next((b.get("input") for b in data.get("content", []) if b.get("type") == "tool_use"), None)
     if not isinstance(out, dict):
-        raise AIError("the reply had no tags")
+        why = data.get("stop_reason")
+        raise AIError("the reply had no tags" + (f" (stopped: {why})" if why and why != "tool_use" else ""))
     usage = data.get("usage") or {}
     tags, seen = [], set()
     for t in out.get("tags") or []:

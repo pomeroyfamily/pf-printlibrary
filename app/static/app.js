@@ -462,9 +462,22 @@ function renderScanInfo(s) {
 
 // ---------- AI settings ----------
 const money = (x) => x < 0.01 && x > 0 ? "<$0.01" : "$" + x.toFixed(2);
+let AI = null;
+function aiSay(text, bad = false, live = false) {
+  const m = $("aiMsg");
+  m.hidden = !text; m.textContent = text || ""; m.classList.toggle("bad", bad);
+  m.dataset.live = live ? "1" : "";   // live: follows the run's progress until it ends
+}
 async function refreshAi() {
   let a;
   try { a = await api("/api/ai"); } catch (e) { $("aiInfo").textContent = e.message; return; }
+  AI = a;
+  if ($("aiMsg").dataset.live) {
+    const q = a.progress || {};
+    if (q.running) aiSay(`${q.label === "compare" ? "Comparing with" : "Tagging with"} ${q.model_name}: ${q.done} / ${q.total}…`, false, true);
+    else if (q.status === "failed" || (q.errors && q.errors === q.total)) aiSay(`${q.model_name} run failed: ${q.message || "no reason given"}`, true);
+    else aiSay(q.label === "compare" ? "Done: press Show comparison." : `Done: ${q.done} pictures tagged.`);
+  }
   const name = (id) => (a.models.find((m) => m.id === id) || { name: id }).name;
   const p = a.progress || {};
   const parts = [];
@@ -481,8 +494,16 @@ async function refreshAi() {
   if (p.message && (p.status === "failed" || p.errors)) parts.push(el("p", { class: "cur", text: p.message }));
   if (!a.key_set) parts.push(el("p", { class: "cur", text: "Add an API key above to start." }));
   $("aiInfo").replaceChildren(...parts);
-  for (const id of ["aiRun50", "aiRunAll", "aiCmp"]) $(id).disabled = !a.key_set || !!p.running;
+  for (const id of ["aiRun50", "aiRunAll"]) $(id).disabled = !a.key_set || !!p.running;
   $("aiStop").disabled = !p.running;
+  const base = name($("aiModel").value || a.model);
+  $("aiCmpBase").textContent = base; $("aiCmpBase2").textContent = base;
+  const canCmp = a.key_set && !p.running && a.tagged > 0 && ($("aiModel").value || a.model) === a.model;
+  $("aiCmp").disabled = !canCmp;
+  const note = !a.key_set ? "" : ($("aiModel").value && $("aiModel").value !== a.model) ? "Save first: the AI model above changed."
+    : !a.tagged ? `Nothing to compare yet: tag some pictures with ${base} first (Tag 50).`
+    : p.running ? "Wait for the current run to finish." : "";
+  $("aiCmpNote").hidden = !note; $("aiCmpNote").textContent = note;
 }
 function fillAiSettings() {
   const models = SETTINGS.ai_models || [];
@@ -501,18 +522,27 @@ function fillAiSettings() {
     $("aiKey").placeholder = SETTINGS.ai_key_hint ? `saved (${SETTINGS.ai_key_hint}); type a new one to replace it` : "sk-ant-…";
   }
   $("aiClear").hidden = !SETTINGS.ai_key_hint || SETTINGS.ai_key_from_env;
+  aiSay("");
   refreshAi();
 }
 async function aiRun(limit) {
   if (!(await saveSettings())) return;
-  try { await api("/api/ai/run", { method: "POST", body: JSON.stringify({ limit }) }); toast("Tagging started"); refreshAi(); refreshStatus(); }
-  catch (e) { toast(e.message); }
+  try { await api("/api/ai/run", { method: "POST", body: JSON.stringify({ limit }) }); aiSay("Tagging started…", false, true); refreshAi(); refreshStatus(); }
+  catch (e) { aiSay(e.message, true); }
 }
 async function showCompare() {
   const model = $("aiCmpModel").value;
+  const mname = $("aiCmpModel").selectedOptions[0] ? $("aiCmpModel").selectedOptions[0].textContent : model;
   let r;
-  try { r = await api(`/api/ai/compare?${new URLSearchParams({ model })}`); } catch (e) { toast(e.message); return; }
-  if (!r.rows.length) { toast("Nothing to compare yet: press Compare on 20 first."); return; }
+  try { r = await api(`/api/ai/compare?${new URLSearchParams({ model })}`); } catch (e) { aiSay(e.message, true); return; }
+  if (!r.rows.length) {
+    const p = (AI && AI.progress) || {};
+    if (p.running && p.label === "compare") aiSay(`Still comparing with ${p.model_name}: ${p.done} / ${p.total}…`, false, true);
+    else if (p.label === "compare" && p.model === model && p.errors) aiSay(`The ${p.model_name} run failed on every picture: ${p.message || "no reason given"}`, true);
+    else aiSay(`No ${mname} results yet: press Run on 20 pictures first.`);
+    return;
+  }
+  aiSay("");
   const sum = (k) => r.rows.reduce((x, row) => x + row[k].cost, 0);
   const cell = (c) => el("td", {}, c.title ? el("div", {}, el("b", { text: c.title })) : null,
     el("div", { class: "ai-by", text: [c.category && cap(c.category), c.is_part && `part of ${c.part_of || "?"}`,
@@ -796,22 +826,23 @@ function init() {
   $("scanStop").addEventListener("click", async () => { await api("/api/scan/stop", { method: "POST" }); toast("Stopping…"); });
   $("aiRun50").addEventListener("click", () => aiRun(50));
   $("aiRunAll").addEventListener("click", () => aiRun(null));
-  $("aiStop").addEventListener("click", async () => { await api("/api/ai/stop", { method: "POST" }); toast("Stopping…"); });
+  $("aiStop").addEventListener("click", async () => { await api("/api/ai/stop", { method: "POST" }); aiSay("Stopping…"); });
   $("aiTest").addEventListener("click", async () => {
     if (!(await saveSettings())) return;
-    try { const r = await api("/api/ai/test", { method: "POST" }); toast(`Key works (${r.model})`); } catch (e) { toast(e.message); }
+    try { const r = await api("/api/ai/test", { method: "POST" }); aiSay(`The key works (${r.model}).`); } catch (e) { aiSay(e.message, true); }
   });
   $("aiClear").addEventListener("click", async () => {
-    try { SETTINGS = { ...SETTINGS, ...(await api("/api/settings", { method: "PUT", body: JSON.stringify({ ai_clear_key: true }) })) }; fillAiSettings(); toast("Key removed"); }
-    catch (e) { toast(e.message); }
+    try { SETTINGS = { ...SETTINGS, ...(await api("/api/settings", { method: "PUT", body: JSON.stringify({ ai_clear_key: true }) })) }; fillAiSettings(); aiSay("Key removed."); }
+    catch (e) { aiSay(e.message, true); }
   });
   $("aiModel").addEventListener("change", () => {
+    refreshAi();
     $("aiCmpModel").replaceChildren(...(SETTINGS.ai_models || []).filter((m) => m.id !== $("aiModel").value).map((m) => el("option", { value: m.id, text: m.name })));
   });
   $("aiCmp").addEventListener("click", async () => {
     if (!(await saveSettings())) return;
-    try { await api("/api/ai/compare", { method: "POST", body: JSON.stringify({ model: $("aiCmpModel").value, n: 20 }) }); toast("Comparing… press Show comparison when it's done"); refreshAi(); refreshStatus(); }
-    catch (e) { toast(e.message); }
+    try { await api("/api/ai/compare", { method: "POST", body: JSON.stringify({ model: $("aiCmpModel").value, n: 20 }) }); aiSay("Comparing…", false, true); refreshAi(); refreshStatus(); }
+    catch (e) { aiSay(e.message, true); }
   });
   $("aiCmpShow").addEventListener("click", showCompare);
 

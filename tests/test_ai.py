@@ -193,3 +193,34 @@ def test_extra_fields_filters_and_search(client, library):
     client.put("/api/settings", json={"hide_mature": True})
     assert not any("Myers" in g["title"] for g in client.get("/api/browse").json()["groups"])
     assert not client.get("/api/search", params={"q": "myers"}).json()["groups"]
+
+
+def test_request_shape_per_model(monkeypatch):
+    sent = []
+
+    def fake_post(key, body, timeout):
+        sent.append(body)
+        return {"content": [{"type": "thinking", "thinking": "..."},
+                            {"type": "tool_use", "name": "record_model", "input": {
+                                "title": "X", "description": "d", "tags": ["A", "a"], "category": "weird",
+                                "is_part": False, "part_of": "ignored", "creator": "", "unclear": False,
+                                "mature": False}}],
+                "usage": {"input_tokens": 5, "output_tokens": 6}, "stop_reason": "tool_use"}
+    monkeypatch.setattr(ai, "_post", fake_post)
+    r = ai.call_claude("k", "claude-haiku-5-5", b"RIFF", "ctx")
+    assert sent[0]["tool_choice"] == {"type": "tool", "name": "record_model"}
+    assert r["tags"] == ["a"] and r["extra"]["category"] == "other" and r["extra"]["part_of"] == ""
+    # Sonnet / Opus 5.5 reject forced tool use: auto + strict tool + room to think
+    ai.call_claude("k", "claude-sonnet-5-5", b"RIFF", "ctx")
+    b = sent[1]
+    assert b["tool_choice"] == {"type": "auto"} and b["tools"][0]["strict"] is True
+    assert b["tools"][0]["input_schema"]["additionalProperties"] is False and b["max_tokens"] >= 2000
+
+    def no_tool(key, body, timeout):
+        return {"content": [{"type": "text", "text": "hmm"}], "usage": {}, "stop_reason": "max_tokens"}
+    monkeypatch.setattr(ai, "_post", no_tool)
+    try:
+        ai.call_claude("k", "claude-sonnet-5-5", b"RIFF", "ctx")
+        raise AssertionError("should fail")
+    except ai.AIError as e:
+        assert "max_tokens" in str(e)

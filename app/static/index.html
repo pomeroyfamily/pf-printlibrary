@@ -117,8 +117,11 @@
         <small class="muted">Leaves out models the AI marked as gore, nudity or crude adult content.</small></label>
       <div id="aiInfo" class="scan-info"></div>
       <div class="row-actions left"><button type="button" id="aiRun50" class="btn">Tag 50</button><button type="button" id="aiRunAll" class="btn primary">Tag everything</button><button type="button" id="aiStop" class="btn">Stop</button></div>
-      <p class="note">Compare: run another AI model on the 20 most recently tagged pictures and see both side by side.</p>
-      <div class="row-actions left"><select id="aiCmpModel" class="tool-btn" aria-label="Model to compare with"></select><button type="button" id="aiCmp" class="btn">Compare on 20</button><button type="button" id="aiCmpShow" class="btn ghost">Show comparison</button></div>
+      <p id="aiMsg" class="ai-msg" role="status" hidden></p>
+      <h4 class="sub">Compare models</h4>
+      <p class="note">Runs a second AI model on the 20 pictures most recently tagged by <b id="aiCmpBase">Haiku 5.5</b> and shows both answers side by side. Search keeps using the AI model picked above.</p>
+      <div class="row-actions left"><span class="note">Compare <b id="aiCmpBase2">Haiku 5.5</b> with</span><select id="aiCmpModel" class="tool-btn" aria-label="Model to compare with"></select><button type="button" id="aiCmp" class="btn">Run on 20 pictures</button><button type="button" id="aiCmpShow" class="btn ghost">Show comparison</button></div>
+      <p id="aiCmpNote" class="note" hidden></p>
     </section>
 
     <section class="sec">

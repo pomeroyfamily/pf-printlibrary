@@ -323,3 +323,6 @@ dialog::backdrop { background: rgb(10 14 18 / .45); }
 .chips.facts .chip { font-weight: 600; }
 .chip.warn { color: var(--paused); border-color: var(--paused); }
 .aliases { width: 100%; border: 1px solid var(--line); background: var(--surface); color: var(--ink); border-radius: 8px; padding: 8px 10px; font: inherit; font-size: 14px; resize: vertical; }
+.ai-msg { font-size: 14px; font-weight: 600; padding: 8px 10px; border-radius: 8px; background: var(--surface-2); }
+.ai-msg.bad { color: var(--fail); }
+.sec h4.sub { font-size: 14px; margin-top: 6px; }
