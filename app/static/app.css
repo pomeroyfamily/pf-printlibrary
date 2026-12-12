@@ -326,3 +326,10 @@ dialog::backdrop { background: rgb(10 14 18 / .45); }
 .ai-msg { font-size: 14px; font-weight: 600; padding: 8px 10px; border-radius: 8px; background: var(--surface-2); }
 .ai-msg.bad { color: var(--fail); }
 .sec h4.sub { font-size: 14px; margin-top: 6px; }
+
+/* ------------------------------------------------------------------ pinned header (0.2.4)
+   Title, search and filters stay at the top while the results scroll (same as PF PrintFloor). */
+html { scrollbar-gutter: stable; }
+.top { position: sticky; top: 0; z-index: 30; background: var(--bg);
+  box-shadow: 0 1px 0 color-mix(in srgb, var(--line) 70%, transparent); }
+main { padding-top: 12px; }
