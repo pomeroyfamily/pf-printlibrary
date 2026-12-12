@@ -162,8 +162,9 @@ def test_auto_tag_after_scan(client, library):
     tagger.start()   # tag what's there, so only the new file is left
     tagger.wait(10)
     scan(client, [str(library)])
-    for _ in range(100):
-        if tagger.progress.get("status") == "done":
+    # the first run already left status "done": wait for the run the scan starts, not that one
+    for _ in range(200):
+        if tagger.progress.get("label") == "new files" and tagger.progress.get("status") == "done":
             break
         time.sleep(0.05)
     tagger.wait(10)
