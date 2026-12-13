@@ -23,7 +23,7 @@ PAGE_CSP = "; ".join([
     "font-src https://fonts.gstatic.com",
     "img-src 'self' data:",
     "connect-src 'self'",
-    "frame-ancestors 'none'",
+    "frame-ancestors 'self'",              # shown inside PrintFloor (same address), never by other sites,
     "base-uri 'none'",
     "form-action 'self'",
     "object-src 'none'",
@@ -75,7 +75,7 @@ class Guard:
                 names = {k.lower() for k, _ in h}
                 h += [(k, v) for k, v in (
                     (b"x-content-type-options", b"nosniff"),
-                    (b"x-frame-options", b"DENY"),
+                    (b"x-frame-options", b"SAMEORIGIN"),
                     (b"referrer-policy", b"same-origin"),
                 ) if k not in names]
                 ctype = next((v for k, v in h if k.lower() == b"content-type"), b"")

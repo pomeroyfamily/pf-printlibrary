@@ -183,7 +183,10 @@ def test_page_and_guard(client):
     assert r.status_code == 200 and "Print Library" in r.text
     assert "content-security-policy" in r.headers
     from app import __version__
-    assert f"/static/app.js?v={__version__}" in r.text and r.headers["cache-control"] == "no-cache"
+    assert f'src="static/app.js?v={__version__}"' in r.text and r.headers["cache-control"] == "no-cache"
+    # shown inside PrintFloor at /library/: relative paths, same-origin framing only
+    assert '"/static/' not in r.text and '"/api/' not in r.text
+    assert r.headers["x-frame-options"] == "SAMEORIGIN" and "frame-ancestors 'self'" in r.headers["content-security-policy"]
     assert client.get("/", headers={"host": "evil.example.com"}).status_code == 421
     assert client.post("/api/scan", headers={"origin": "http://evil.example.com"}).status_code == 403
 
