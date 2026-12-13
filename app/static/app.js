@@ -127,7 +127,7 @@ function viewer(cls, opts = {}) {
   const show = () => {
     const has = list.length > 0;
     img.hidden = !has; none.hidden = has;
-    if (has) img.src = `/api/thumbs/${list[i].thumb}`;
+    if (has) img.src = `api/thumbs/${list[i].thumb}`;
     const multi = list.length > 1;
     prev.hidden = next.hidden = label.hidden = !multi;
     const it = list[i] || {};
@@ -244,7 +244,7 @@ function tagsBlock(g, { editable = false } = {}) {
   let expanded = false, adding = false;
   async function edit(add, remove) {
     try {
-      const r = await api("/api/tags", { method: "PUT", body: JSON.stringify({ file_ids: g.files.map((f) => f.id), add, remove }) });
+      const r = await api("api/tags", { method: "PUT", body: JSON.stringify({ file_ids: g.files.map((f) => f.id), add, remove }) });
       g.ai = r.ai;
       render();
     } catch (e) { toast(e.message); }
@@ -338,8 +338,8 @@ async function runSearch() {
   $("results").hidden = false; $("tree").hidden = true; $("crumbs").hidden = true;
   for (const id of ["family", "ext", "kind"]) $(id).hidden = false;
   urlState();
-  const url = q ? `/api/search?${new URLSearchParams({ q, family, ext, kind })}`
-                : `/api/browse?${new URLSearchParams({ sort, family, ext, kind })}`;
+  const url = q ? `api/search?${new URLSearchParams({ q, family, ext, kind })}`
+                : `api/browse?${new URLSearchParams({ sort, family, ext, kind })}`;
   try {
     const r = await api(`${url}&offset=0&limit=${PAGE}`);
     if (lastQuery !== key) return;
@@ -364,7 +364,7 @@ async function runSearch() {
 // ---------- file detail ----------
 async function showFile(id) {
   let f;
-  try { f = await api(`/api/files/${id}`); } catch (e) { toast(e.message); return; }
+  try { f = await api(`api/files/${id}`); } catch (e) { toast(e.message); return; }
   $("fileTitle").textContent = f.name;
   const dl = el("dl", { class: "kv" });
   const add = (k, v) => { if (v != null && v !== "" && !(Array.isArray(v) && !v.length)) dl.append(el("dt", { text: k }), el("dd", {}, v)); };
@@ -398,7 +398,7 @@ async function showFile(id) {
     acts.append(el("button", { type: "button", class: "btn", text: "Show in folder", onclick: () => launch("folder", f) }));
   }
   acts.append(el("button", { type: "button", class: "btn", text: "Copy path", onclick: () => copyPath(f) }));
-  acts.append(el("a", { class: "btn", href: `/api/files/${f.id}/download`, download: f.name, text: "Download" }));
+  acts.append(el("a", { class: "btn", href: `api/files/${f.id}/download`, download: f.name, text: "Download" }));
 
   const body = [];
   if (plateImages(f).length) { const v = viewer("cover big"); v.set(plateImages(f)); body.push(el("div", { class: "sec" }, v)); }
@@ -417,7 +417,7 @@ async function showFile(id) {
 // ---------- status ----------
 async function refreshStatus() {
   try {
-    const s = await api("/api/status");
+    const s = await api("api/status");
     const p = s.progress || {};
     const btn = $("statusBtn");
     const total = Object.values(s.counts).reduce((a, b) => a + b, 0) - (s.counts.missing || 0);
@@ -470,7 +470,7 @@ function aiSay(text, bad = false, live = false) {
 }
 async function refreshAi() {
   let a;
-  try { a = await api("/api/ai"); } catch (e) { $("aiInfo").textContent = e.message; return; }
+  try { a = await api("api/ai"); } catch (e) { $("aiInfo").textContent = e.message; return; }
   AI = a;
   if ($("aiMsg").dataset.live) {
     const q = a.progress || {};
@@ -534,14 +534,14 @@ function fillAiSettings() {
 }
 async function aiRun(limit) {
   if (!(await saveSettings())) return;
-  try { await api("/api/ai/run", { method: "POST", body: JSON.stringify({ limit }) }); aiSay("Tagging started…", false, true); refreshAi(); refreshStatus(); }
+  try { await api("api/ai/run", { method: "POST", body: JSON.stringify({ limit }) }); aiSay("Tagging started…", false, true); refreshAi(); refreshStatus(); }
   catch (e) { aiSay(e.message, true); }
 }
 async function showCompare() {
   const model = $("aiCmpModel").value;
   const mname = $("aiCmpModel").selectedOptions[0] ? $("aiCmpModel").selectedOptions[0].textContent : model;
   let r;
-  try { r = await api(`/api/ai/compare?${new URLSearchParams({ model })}`); } catch (e) { aiSay(e.message, true); return; }
+  try { r = await api(`api/ai/compare?${new URLSearchParams({ model })}`); } catch (e) { aiSay(e.message, true); return; }
   if (!r.rows.length) {
     const p = (AI && AI.progress) || {};
     if (p.running && p.label === "compare") aiSay(`Still comparing with ${p.model_name}: ${p.done} / ${p.total}…`, false, true);
@@ -559,7 +559,7 @@ async function showCompare() {
   const t = el("table", { class: "cmp-table" },
     el("tr", {}, el("th", { text: "Picture" }), el("th", { text: `${r.a.name} · ${money(sum("a"))}` }), el("th", { text: `${r.b.name} · ${money(sum("b"))}` })),
     r.rows.map((row) => el("tr", {},
-      el("td", {}, el("img", { src: `/api/thumbs/${row.image}`, alt: "", loading: "lazy" }), el("div", { class: "ai-by", text: row.file || "" })),
+      el("td", {}, el("img", { src: `api/thumbs/${row.image}`, alt: "", loading: "lazy" }), el("div", { class: "ai-by", text: row.file || "" })),
       cell(row.a), cell(row.b))));
   $("cmpTitle").textContent = `${r.a.name} vs ${r.b.name}`;
   $("cmpBody").replaceChildren(el("p", { class: "note", text: `${r.rows.length} pictures. Search keeps using the model picked in Settings.` }), t);
@@ -570,7 +570,7 @@ async function showCompare() {
 let pickCurrent = "";
 let draftRoots = [];
 async function openSettings() {
-  SETTINGS = await api("/api/settings");
+  SETTINGS = await api("api/settings");
   draftRoots = [...SETTINGS.scan_roots];
   renderRoots();
   $("interval").value = SETTINGS.scan_interval_min;
@@ -607,7 +607,7 @@ function renderRoots() {
 }
 async function pick(path) {
   try {
-    const r = await api(`/api/folders?${new URLSearchParams({ path })}`);
+    const r = await api(`api/folders?${new URLSearchParams({ path })}`);
     pickCurrent = r.path;
     $("pickPath").textContent = r.pc_path || "Drives this server can see";
     $("pickUp").disabled = !r.path;
@@ -623,7 +623,7 @@ async function saveSettings() {
   LS.helper = $("helperOn").checked;
   LS.prefix = $("myPrefix").value.trim();
   try {
-    SETTINGS = { ...SETTINGS, ...(await api("/api/settings", { method: "PUT", body: JSON.stringify({
+    SETTINGS = { ...SETTINGS, ...(await api("api/settings", { method: "PUT", body: JSON.stringify({
       scan_roots: draftRoots, scan_interval_min: Number($("interval").value || 0), slicer_for_family: slicer,
       show_other_files: $("showOther").checked, ai_model: $("aiModel").value || undefined,
       ai_auto: $("aiAuto").checked, hide_mature: $("hideMature").checked,
@@ -678,7 +678,7 @@ function folderCard(f) {
   return el("article", { class: "card folder-card", tabindex: "0", role: "button", "aria-label": `Open folder ${f.name}`,
     onclick: () => showFolder(f.path),
     onkeydown: (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); showFolder(f.path); } } },
-    el("div", { class: "cover folder-pic" }, el("img", { src: "/static/folder.svg", alt: "" })),
+    el("div", { class: "cover folder-pic" }, el("img", { src: "static/folder.svg", alt: "" })),
     el("div", { class: "card-name" }, el("h3", { text: f.name }),
       el("p", { class: "count", text: countText(f) })));
 }
@@ -700,7 +700,7 @@ async function showFolder(path) {
   folderPath = path || "";
   urlState();
   let r;
-  try { r = await api(`/api/tree?${new URLSearchParams({ path: folderPath })}`); }
+  try { r = await api(`api/tree?${new URLSearchParams({ path: folderPath })}`); }
   catch (e) { toast(e.message); if (folderPath) return showFolder(""); return; }
   if (VIEW !== "folders" || $("q").value.trim()) return;
   const crumbs = [el("button", { type: "button", text: "Library", onclick: () => showFolder("") })];
@@ -733,7 +733,7 @@ function treeFolderRow(f) {
       loaded = true;
       kids.replaceChildren(el("li", { class: "loading", text: "Loading…" }));
       try {
-        const r = await api(`/api/tree?${new URLSearchParams({ path: f.path })}`);
+        const r = await api(`api/tree?${new URLSearchParams({ path: f.path })}`);
         kids.replaceChildren(...r.folders.map(treeFolderRow), ...r.files.map(treeFileRow));
         if (!r.folders.length && !r.files.length) kids.replaceChildren(el("li", { class: "loading", text: "Empty" }));
       } catch (e) { loaded = false; kids.replaceChildren(el("li", { class: "loading", text: e.message })); }
@@ -741,7 +741,7 @@ function treeFolderRow(f) {
   };
   caret.addEventListener("click", (e) => { e.stopPropagation(); toggle(); });
   const row = el("div", { class: "trow", onclick: toggle },
-    caret, el("img", { class: "tpic icon", src: "/static/folder.svg", alt: "" }),
+    caret, el("img", { class: "tpic icon", src: "static/folder.svg", alt: "" }),
     el("span", { class: "tname" }, el("b", { text: f.name }), el("span", { text: countText(f) })),
     el("span", { class: "acts" }));
   const li = el("li", {}, row, kids);
@@ -750,7 +750,7 @@ function treeFolderRow(f) {
 }
 function treeFileRow(f) {
   const pics = plateImages(f);
-  const pic = pics.length ? el("img", { class: "tpic", src: `/api/thumbs/${pics[0].thumb}`, alt: "", loading: "lazy" })
+  const pic = pics.length ? el("img", { class: "tpic", src: `api/thumbs/${pics[0].thumb}`, alt: "", loading: "lazy" })
                           : el("span", { class: "tpic" });
   const row = fileRow(f);  // reuse buttons from the file rows
   const acts = row.querySelector(".acts");
@@ -766,7 +766,7 @@ function treeFileRow(f) {
 async function showTree() {
   urlState();
   let r;
-  try { r = await api("/api/tree"); } catch (e) { toast(e.message); return; }
+  try { r = await api("api/tree"); } catch (e) { toast(e.message); return; }
   if (VIEW !== "list" || $("q").value.trim()) return;
   const rows = r.folders.map(treeFolderRow);
   $("tree").replaceChildren(...rows);
@@ -828,30 +828,30 @@ function init() {
   $("saveSettings").addEventListener("click", saveSettings);
   $("scanNow").addEventListener("click", async () => {
     if (!(await saveSettings())) return;
-    try { await api("/api/scan", { method: "POST" }); toast("Scan started"); refreshStatus(); } catch (e) { toast(e.message); }
+    try { await api("api/scan", { method: "POST" }); toast("Scan started"); refreshStatus(); } catch (e) { toast(e.message); }
   });
-  $("scanStop").addEventListener("click", async () => { await api("/api/scan/stop", { method: "POST" }); toast("Stopping…"); });
+  $("scanStop").addEventListener("click", async () => { await api("api/scan/stop", { method: "POST" }); toast("Stopping…"); });
   $("aiRun50").addEventListener("click", () => aiRun(50));
   $("aiRunAll").addEventListener("click", () => aiRun(null));
-  $("aiStop").addEventListener("click", async () => { await api("/api/ai/stop", { method: "POST" }); aiSay("Stopping…"); });
+  $("aiStop").addEventListener("click", async () => { await api("api/ai/stop", { method: "POST" }); aiSay("Stopping…"); });
   $("aiTest").addEventListener("click", async () => {
     if (!(await saveSettings())) return;
-    try { const r = await api("/api/ai/test", { method: "POST" }); aiSay(`The key works (${r.model}).`); } catch (e) { aiSay(e.message, true); }
+    try { const r = await api("api/ai/test", { method: "POST" }); aiSay(`The key works (${r.model}).`); } catch (e) { aiSay(e.message, true); }
   });
   $("aiClear").addEventListener("click", async () => {
-    try { SETTINGS = { ...SETTINGS, ...(await api("/api/settings", { method: "PUT", body: JSON.stringify({ ai_clear_key: true }) })) }; fillAiSettings(); aiSay("Key removed."); }
+    try { SETTINGS = { ...SETTINGS, ...(await api("api/settings", { method: "PUT", body: JSON.stringify({ ai_clear_key: true }) })) }; fillAiSettings(); aiSay("Key removed."); }
     catch (e) { aiSay(e.message, true); }
   });
   $("aiModel").addEventListener("change", () => { refreshAi(); fillCmpModels($("aiModel").value); });
   $("aiCmp").addEventListener("click", async () => {
     if (!(await saveSettings())) return;
-    try { await api("/api/ai/compare", { method: "POST", body: JSON.stringify({ model: $("aiCmpModel").value, n: 20 }) }); aiSay("Comparing…", false, true); refreshAi(); refreshStatus(); }
+    try { await api("api/ai/compare", { method: "POST", body: JSON.stringify({ model: $("aiCmpModel").value, n: 20 }) }); aiSay("Comparing…", false, true); refreshAi(); refreshStatus(); }
     catch (e) { aiSay(e.message, true); }
   });
   $("aiCmpShow").addEventListener("click", showCompare);
 
   for (const fam of ["Bambu", "Elegoo", "Snapmaker", "Flashforge", "Anycubic"]) $("family").append(el("option", { value: fam, text: fam }));
-  api("/api/settings").then((s) => { SETTINGS = s; fillKinds(); syncTypeFilter(); refresh(); }).catch((e) => toast(e.message));
+  api("api/settings").then((s) => { SETTINGS = s; fillKinds(); syncTypeFilter(); refresh(); }).catch((e) => toast(e.message));
   refreshStatus();
   setInterval(async () => {
     const s = await refreshStatus();
