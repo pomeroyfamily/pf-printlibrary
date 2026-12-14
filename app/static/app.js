@@ -82,6 +82,16 @@ async function copyPath(f) {
   try { await navigator.clipboard.writeText(p); toast("Path copied"); }
   catch { prompt("Copy the path:", p); }
 }
+// Inside PrintFloor with PrintQueue next to it: a file can go straight to PrintQueue's New form (pre-filled)
+function canQueue() {
+  try { return inShell && window.top.pfShell.apps().some((a) => a.key === "queue"); } catch (_) { return false; }
+}
+function toQueue(f) {
+  if (!f.pc_path) { toast("This file isn't in a mapped drive (PL_PATHS)."); return; }
+  const name = f.name.replace(/\.[^.]+$/, "").replace(/[_]+/g, " ").trim();
+  for (const d of document.querySelectorAll("dialog[open]")) d.close();
+  window.top.pfShell.open("queue", "#/new?" + new URLSearchParams({ path: f.pc_path, name }).toString());
+}
 function slicerNames() {
   const m = (SETTINGS && SETTINGS.slicer_for_family) || {};
   return [...new Set(Object.values(m).filter(Boolean))];
@@ -102,6 +112,9 @@ function fileRow(f, onSelect) {
     acts.append(el("button", { type: "button", class: "btn sm", title: "Show in Explorer", text: "Folder", onclick: () => launch("folder", f) }));
   } else {
     acts.append(el("button", { type: "button", class: "btn sm", title: "Copy path", text: "Copy path", onclick: () => copyPath(f) }));
+  }
+  if (canQueue() && f.status !== "missing" && ["3mf", "stl", "obj"].includes(f.ext)) {
+    acts.append(el("button", { type: "button", class: "btn sm", title: "Add to PrintQueue", text: "+ Queue", onclick: () => toQueue(f) }));
   }
   const meta = [];
   if (f.ext === "3mf" && f.plates) meta.push(`${f.plates} plate${f.plates > 1 ? "s" : ""}`);
@@ -641,6 +654,9 @@ async function showFile(id) {
       }
     }
     acts.append(el("button", { type: "button", class: "btn", text: "Show in folder", onclick: () => launch("folder", f) }));
+  }
+  if (canQueue() && f.status !== "missing" && ["3mf", "stl", "obj"].includes(f.ext)) {
+    acts.prepend(el("button", { type: "button", class: "btn", text: "Add to PrintQueue", onclick: () => toQueue(f) }));
   }
   acts.append(el("button", { type: "button", class: "btn", text: "Copy path", onclick: () => copyPath(f) }));
   acts.append(el("a", { class: "btn", href: `api/files/${f.id}/download`, download: f.name, text: "Download" }));
