@@ -815,7 +815,7 @@ async function showCompare() {
 let pickCurrent = "";
 let draftRoots = [];
 // in PrintFloor the gear is gone: Settings is in PrintFloor's menu (PrintLibrary)
-const EMPTY_HOW = (inShell ? "Open Settings → PrintLibrary → Settings" : "Open Settings (⚙)") + ", pick the folders to scan, and press Scan now.";
+const EMPTY_HOW = (inShell ? "Open Settings → PrintLibrary → Settings" : "Open Settings (gear, top right)") + ", pick the folders to scan, and press Scan now.";
 async function openSettings() {
   SETTINGS = await api("api/settings");
   draftRoots = [...SETTINGS.scan_roots];
