@@ -18,9 +18,9 @@ from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, wait
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import names
+from . import dupes, names
 from .db import Database
-from .render import render_file
+from .render import read_obj, read_stl, render
 from .threemf import make_thumb, read_3mf
 
 log = logging.getLogger("printlibrary.scanner")
@@ -55,6 +55,7 @@ class Processed:
     meta: dict | None = None
     thumb: str | None = None
     thumbs: list | None = None
+    geom: dict | None = None          # STL/OBJ shape fingerprint (duplicate review)
     error: str | None = None
 
 
@@ -114,11 +115,15 @@ def process_file(f: Found, thumbs_dir: Path) -> Processed:
                 res.thumb = res.thumbs[0]["thumb"]
         elif ext in ("stl", "obj"):
             # no picture inside: draw one. A model that can't be drawn is still cataloged.
+            t = None
             try:
-                t = store_thumb(thumbs_dir, render_file(f.path))
+                tris = read_obj(f.path) if ext == "obj" else read_stl(f.path)
+                if len(tris) == 0:
+                    raise ValueError("empty mesh")
+                res.geom = dupes.fingerprint(tris)
+                t = store_thumb(thumbs_dir, render(tris))
             except Exception as e:
                 log.warning("could not draw %s: %s", f.path, e)
-                t = None
             if t:
                 res.thumb = t
                 res.thumbs = [{"kind": "render", "n": 1, "thumb": t}]
@@ -290,6 +295,8 @@ class Scanner:
         f = r.found
         if r.error == "stopped":
             return
+        if r.geom and r.hash:
+            dupes.save(self.db, r.hash, r.geom)
         name = os.path.basename(f.path)
         rel = os.path.relpath(os.path.dirname(f.path), f.root)
         folder = "" if rel == "." else rel.replace(os.sep, "/")

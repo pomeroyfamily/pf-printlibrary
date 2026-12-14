@@ -381,3 +381,44 @@ main { padding-top: 12px; }
 .comp-text { white-space: pre-wrap; font-size: 13px; max-height: 320px; overflow: auto; background: var(--surface-2); border: 1px solid var(--line); border-radius: 8px; padding: 10px; margin: 0; }
 .comp-video { width: 100%; max-height: 360px; border-radius: 8px; background: #000; }
 .ext.epdf, .ext.etext, .ext.evideo { background: var(--surface-2); color: var(--muted); }
+
+/* ------------------------------------------------------------------ duplicate review */
+.dupes { display: grid; gap: 12px; }
+.dupes[hidden] { display: none; }
+.dupe-filter .chip { cursor: pointer; font: inherit; font-size: 13px; font-weight: 600; background: var(--surface); }
+.dupe-filter .chip.on { background: var(--ink); color: var(--surface); border-color: var(--ink); }
+.dupe-card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 12px 14px; display: grid; gap: 10px; }
+.dupe-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.dupe-free { margin-left: auto; font-size: 13px; font-weight: 600; }
+.chip.reason { font-weight: 700; }
+.chip.r-bytes { color: var(--fail); border-color: var(--fail); }
+.chip.r-mesh, .chip.r-zipped { color: var(--paused); border-color: var(--paused); }
+.chip.r-scaled, .chip.r-moved { color: var(--printing); border-color: var(--printing); }
+.dupe-rows { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.dupe-row { display: flex; align-items: center; gap: 10px; }
+.dupe-rows li.file { grid-template-columns: auto auto minmax(0, 1fr) auto auto; grid-template-areas: "thumb ext name keep acts" "thumb ext info keep acts"; }
+.dupe-rows li.file .dupe-thumb { grid-area: thumb; }
+.dupe-rows li.file .keep { grid-area: keep; }
+.dupe-thumb { width: 48px; height: 48px; flex: none; object-fit: contain; background: var(--surface-2); border-radius: 6px; border: 1px solid var(--line); }
+.dupe-main { flex: 1; min-width: 0; }
+.dupe-where { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 520px; }
+.keep { font-size: 12px; font-weight: 700; color: var(--done, #2e9e5b); border: 1px solid currentColor; border-radius: 999px; padding: 1px 8px; white-space: nowrap; }
+.dupe-moved { font-size: 14px; }
+.mono { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 13px; overflow-wrap: anywhere; }
+.seg .short { display: none; }
+.dupes > * { min-width: 0; }
+.dupe-filter { flex-wrap: wrap; }
+.chip.r-folder { color: var(--done); border-color: var(--done); }
+@media (max-width: 640px) {
+  .seg .long { display: none; }
+  .seg .short { display: inline; }
+  .dupe-card { padding: 10px; }
+  .dupe-head .muted.small { flex-basis: 100%; order: 3; }
+  .dupe-rows li.file { grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: "thumb name name" "thumb info info" "thumb keep acts"; }
+  .dupe-rows li.file .ext { display: none; }
+  .dupe-rows li.file .keep { justify-self: start; }
+  .dupe-where { white-space: normal; overflow-wrap: anywhere; }
+  .dupe-row { flex-wrap: wrap; }
+  .dupe-row .dupe-main { flex-basis: calc(100% - 60px); }
+  .dupe-row .comp-name { white-space: normal; overflow-wrap: anywhere; }
+}

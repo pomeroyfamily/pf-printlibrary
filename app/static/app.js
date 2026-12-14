@@ -73,6 +73,10 @@ function launch(action, f, slicer) {
   if (!p) { toast("This file isn't in a mapped drive (PL_PATHS)."); return; }
   window.location.href = helperLink(action, p, slicer);
 }
+async function copyText(t) {
+  try { await navigator.clipboard.writeText(t); toast("Path copied"); }
+  catch { prompt("Copy the path:", t); }
+}
 async function copyPath(f) {
   const p = myPath(f.pc_path) || f.path;
   try { await navigator.clipboard.writeText(p); toast("Path copied"); }
@@ -832,12 +836,14 @@ function refresh() {
   $("sort").hidden = !models || !!$("q").value.trim();
   $("crumbs").hidden = VIEW !== "folders" || models;
   $("tree").hidden = VIEW !== "list" || models;
-  $("results").hidden = VIEW === "list" && !models;
+  $("dupes").hidden = VIEW !== "dupes" || models;
+  $("results").hidden = (VIEW === "list" || VIEW === "dupes") && !models;
   $("summary").hidden = false;
   if (models) { runSearch(); return; }
   page = null; updateMore();
   $("empty").hidden = true;
   if (VIEW === "folders") showFolder(folderPath);
+  else if (VIEW === "dupes") showDupes();
   else showTree();
 }
 function urlState() {
@@ -940,6 +946,72 @@ function treeFileRow(f) {
     el("span", { class: "tname" }, el("b", { text: f.name, title: `${f.name}: details`, onclick: () => showFile(f.id) }), meta),
     acts));
 }
+// ---------- duplicate review (never deletes: points at files so you can tidy up) ----------
+const DUPE_LABELS = { bytes: "Same file", mesh: "Same mesh", scaled: "Scaled copy", folder: "Same folder", moved: "Moved", zipped: "Zipped copy" };
+let dupeFilter = "", dupeShown = 60, dupeData = null;
+async function showDupes(reload = true) {
+  urlState();
+  if (reload || !dupeData) {
+    $("summary").textContent = "Looking for duplicates…";
+    try { dupeData = await api("api/duplicates"); } catch (e) { toast(e.message); return; }
+    if (VIEW !== "dupes" || $("q").value.trim()) return;
+  }
+  const r = dupeData;
+  const all = [...r.groups, ...r.folders, ...r.moved];
+  const count = (k) => all.filter((g) => g.reason === k).length;
+  const fp = r.fingerprints || {};
+  $("summary").replaceChildren(
+    el("b", { text: `${r.totals.groups.toLocaleString()} group${r.totals.groups === 1 ? "" : "s"}` }),
+    ` · about ${fmtSize(r.totals.freeable)} in extra copies. Print Library never deletes or moves anything: open the folder or copy the path to tidy up yourself.`,
+    ...(fp.running ? [el("span", { class: "muted" }, ` Checking STL/OBJ shapes: ${fp.done.toLocaleString()} / ${fp.total.toLocaleString()}.`)] : []));
+  const chips = el("div", { class: "chips dupe-filter" },
+    [["", `All (${all.length})`], ...Object.keys(DUPE_LABELS).filter((k) => count(k)).map((k) => [k, `${DUPE_LABELS[k]} (${count(k)})`])]
+      .map(([k, label]) => el("button", { type: "button", class: "chip" + (dupeFilter === k ? " on" : ""), text: label,
+        onclick: () => { dupeFilter = k; dupeShown = 60; showDupes(false); } })));
+  const list = all.filter((g) => !dupeFilter || g.reason === dupeFilter);
+  const cards = list.slice(0, dupeShown).map((g) => dupeCard(g, r.files));
+  const more = list.length > dupeShown ? el("div", { class: "more" }, el("button", { type: "button", class: "btn",
+    text: `Show more (${(list.length - dupeShown).toLocaleString()} left)`, onclick: () => { dupeShown += 60; showDupes(false); } })) : null;
+  $("dupes").replaceChildren(chips, ...cards, ...(more ? [more] : []));
+  $("empty").hidden = all.length > 0;
+  $("emptyTitle").textContent = "No duplicates found";
+  $("emptyText").textContent = fp.running ? "Still checking STL/OBJ shapes; look again in a while." : "Nothing in the library is a copy of something else.";
+}
+function dupeCard(g, files) {
+  const head = el("div", { class: "dupe-head" },
+    el("span", { class: `chip reason r-${g.reason}`, text: g.label || DUPE_LABELS[g.reason] }),
+    g.note ? el("span", { class: "muted small", text: g.note }) : null,
+    g.freeable ? el("span", { class: "dupe-free", text: `${fmtSize(g.freeable)} in extra copies` }) : null);
+  let body;
+  if (g.reason === "folder") {
+    body = el("ul", { class: "dupe-rows" }, g.folders.map((x, k) => el("li", { class: "dupe-row folder-row" },
+      el("img", { class: "dupe-thumb", src: "static/folder.svg", alt: "" }),
+      el("div", { class: "dupe-main" }, el("div", { class: "comp-name", text: myPath(x.pc_folder) || x.folder, title: myPath(x.pc_folder) || x.folder }),
+        el("div", { class: "muted small", text: `${x.files} files · ${fmtSize(x.size)}` })),
+      k === 0 ? el("span", { class: "keep", text: "Suggested keep" }) : null,
+      LS.helper && myPath(x.pc_folder) ? el("button", { type: "button", class: "btn sm", text: "Folder",
+        onclick: () => { window.location.href = helperLink("folder", myPath(x.pc_folder)); } }) : null,
+      el("button", { type: "button", class: "btn sm ghost", text: "Copy path", onclick: () => copyText(myPath(x.pc_folder) || x.folder) }))));
+  } else if (g.reason === "moved") {
+    const was = files[g.missing], now = files[g.now];
+    body = el("p", { class: "dupe-moved" }, el("b", { text: was.name }), " was in ", el("span", { class: "mono", text: myPath(was.pc_folder) || was.folder }),
+      " and is now in ", el("span", { class: "mono", text: myPath(now.pc_folder) || now.folder }), ". The old entry stays in the catalog marked missing.");
+  } else {
+    body = el("ul", { class: "files dupe-rows" }, g.files.map((id) => {
+      const f = files[id];
+      const li = fileRow(f);
+      const pic = plateImages(f)[0];
+      li.prepend(pic ? el("img", { class: "dupe-thumb", src: `api/thumbs/${pic.thumb}`, alt: "", loading: "lazy" }) : el("span", { class: "dupe-thumb" }));
+      const extra = el("span", { class: "muted small dupe-where", text: `${myPath(f.pc_folder) || f.folder || "/"} ${f.first_seen ? ` · added ${fmtDate(f.first_seen)}` : ""}` });
+      li.querySelector(".info").append(extra);
+      if (g.scales) li.querySelector(".info").append(el("span", { class: "chip", text: `${g.scales[id]}% size` }));
+      if (id === g.keep) li.append(el("span", { class: "keep", text: "Suggested keep" }));
+      return li;
+    }));
+  }
+  return el("article", { class: "dupe-card" }, head, body);
+}
+
 async function showTree() {
   urlState();
   let r;
@@ -982,7 +1054,7 @@ function init() {
   if (q) $("q").value = q;
   if (sp.get("view")) VIEW = sp.get("view");
   if (sp.get("path")) folderPath = sp.get("path");
-  if (!["models", "folders", "list"].includes(VIEW)) VIEW = "models";
+  if (!["models", "folders", "list", "dupes"].includes(VIEW)) VIEW = "models";
   for (const b of $("viewSeg").querySelectorAll("button")) {
     b.setAttribute("aria-pressed", String(b.dataset.view === VIEW));
     b.addEventListener("click", () => setView(b.dataset.view, { path: b.dataset.view === "folders" ? folderPath : null }));

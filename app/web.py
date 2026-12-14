@@ -12,7 +12,7 @@ from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import __version__, ai, companions, mesh3d, names
+from . import __version__, ai, companions, dupes, mesh3d, names
 from .config import Config, load_config
 from .db import DEFAULT_SETTINGS, Database
 from .guard import Guard
@@ -63,10 +63,13 @@ def create_app(cfg: Config | None = None) -> FastAPI:
     auto = AutoScan(db, scanner)
     vocab = Vocabulary(db)
     ai.init_schema(db)
+    dupes.init_schema(db)
+    fingerprints = dupes.Fingerprinter(db)
     tagger = Tagger(db, cfg.thumbs_dir, key_from_env=os.environ.get("ANTHROPIC_API_KEY") or None)
 
     def after_scan(status: str) -> None:
         ai.reindex(db)   # new copies of already-tagged pictures become searchable by tag
+        fingerprints.start()   # STL/OBJ the scan didn't fingerprint (scanned before fingerprints existed)
         if status == "done" and db.get_settings().get("ai_auto") and tagger.api_key() and not tagger.is_running():
             tagger.start(label="new files")
 
@@ -75,9 +78,11 @@ def create_app(cfg: Config | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(_app):
         auto.start()
+        fingerprints.start()
         yield
         auto.stop()
         tagger.stop()
+        fingerprints.stop()
         scanner.stop()
         scanner.wait(5)
         db.close()
@@ -234,6 +239,30 @@ def create_app(cfg: Config | None = None) -> FastAPI:
             return FileResponse(p, media_type="text/plain; charset=utf-8")
         mt = mimetypes.guess_type(p)[0] or "application/octet-stream"
         return FileResponse(p, media_type=mt, content_disposition_type="inline", filename=os.path.basename(p))
+
+    @app.get("/api/duplicates")
+    def api_duplicates():
+        """Duplicate review: groups with a reason and a suggested file to keep. Nothing is deleted or moved."""
+        res = dupes.find(db)
+        ids = list(res.pop("files"))
+        rows = []
+        for i in range(0, len(ids), 900):
+            chunk = ids[i:i + 900]
+            rows += db.query(f"SELECT * FROM files WHERE id IN ({','.join('?' * len(chunk))})", tuple(chunk))
+        files = {}
+        for r in rows:
+            f = decorate_file(file_dict(r))
+            f["pc_folder"] = cfg.to_pc(os.path.dirname(r["path"]))
+            f["first_seen"] = r["first_seen"]
+            files[r["id"]] = f
+        for fg in res["folders"]:
+            for x in fg["folders"]:
+                x["pc_folder"] = cfg.to_pc(x["root"] + ("/" + x["folder"] if x["folder"] else ""))
+        res["files"] = files
+        res["fingerprints"] = fingerprints.progress
+        res["totals"] = {"groups": len(res["groups"]) + len(res["folders"]),
+                         "freeable": sum(g["freeable"] for g in res["groups"]) + sum(g["freeable"] for g in res["folders"])}
+        return res
 
     @app.get("/api/thumbs/{name}")
     def api_thumb(name: str):
