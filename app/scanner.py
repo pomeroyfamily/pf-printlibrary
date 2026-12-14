@@ -18,7 +18,7 @@ from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, wait
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import dupes, names
+from . import dupes, names, zips
 from .db import Database
 from .render import read_obj, read_stl, render
 from .threemf import make_thumb, read_3mf
@@ -342,6 +342,10 @@ class Scanner:
                                      m.get("printer_model"))
             self.db.execute("DELETE FROM files_fts WHERE rowid=?", (fid,))
             self.db.execute("INSERT INTO files_fts(rowid, text) VALUES(?, ?)", (fid, text))
+            if ext == "zip" and r.hash:       # a ZIP read before keeps its picture and member names
+                zi = self.db.one("SELECT * FROM zip_index WHERE zip_hash=?", (r.hash,))
+                if zi:
+                    zips.apply(self.db, r.hash, zi)
         if r.error:
             self.progress["errors"] += 1
         elif is_new:

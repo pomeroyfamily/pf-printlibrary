@@ -285,6 +285,56 @@ function companionsSection(items, onPicture) {
     rows.length ? el("ul", { class: "comp-list" }, rows) : null);
 }
 
+// ---------- inside a ZIP ----------
+async function zipSection(f, onModel) {
+  let r;
+  try { r = await api(`api/files/${f.id}/zip`); } catch (e) { return { el: el("section", { class: "sec" }, el("p", { class: "muted small", text: e.message })) }; }
+  const url = (m, view = "file") => `api/files/${f.id}/zip/file?${new URLSearchParams({ name: m.name, view })}`;
+  const models = r.members.filter((m) => m.kind === "model");
+  const pics = r.members.filter((m) => m.kind === "image");
+  const rest = r.members.filter((m) => m.kind !== "model" && m.kind !== "image");
+  const badge = (m) => el("span", { class: `ext e${m.ext}`, text: (m.ext || "?").toUpperCase().slice(0, 4) });
+  const short = (n) => n.split("/").pop();
+  const folderOf = (n) => n.includes("/") ? n.slice(0, n.lastIndexOf("/")) : "";
+  let picked = null;
+  const modelRows = models.map((m) => {
+    const li = el("li", { class: "comp-row zip-model" },
+      el("div", { class: "comp-line" }, badge(m),
+        el("span", { class: "comp-name", title: m.name }, short(m.name), folderOf(m.name) ? el("span", { class: "muted small", text: `  ${folderOf(m.name)}` }) : null),
+        el("span", { class: "muted small", text: fmtSize(m.size) }),
+        el("button", { type: "button", class: "btn sm", text: "3D", title: "Show this model in 3D",
+          onclick: () => { mark(li); onModel(m.name, true); } }),
+        el("a", { class: "btn sm ghost", href: url(m, "download"), text: "Download", title: "Save this file from the ZIP" })));
+    return li;
+  });
+  const mark = (li) => { if (picked) picked.classList.remove("selected"); picked = li; li.classList.add("selected"); };
+  if (modelRows[0]) mark(modelRows[0]);
+  const lbList = pics.map((m) => ({ kind: "picture", name: short(m.name), src: url(m, "thumb"), full: url(m) }));
+  const restRows = rest.map((m) => {
+    const extra = el("div", { class: "comp-extra", hidden: true });
+    let open = false;
+    const btn = m.kind === "pdf" ? el("a", { class: "btn sm", href: url(m), target: "_blank", rel: "noopener", text: "Open" })
+      : m.kind === "text" ? el("button", { type: "button", class: "btn sm", text: "Show", onclick: async () => {
+          open = !open; extra.hidden = !open; btn.textContent = open ? "Hide" : "Show";
+          if (open && !extra.childNodes.length) {
+            try { const t = await api(url(m, "text")); extra.append(el("pre", { class: "comp-text", text: t.text })); }
+            catch (e) { extra.append(el("p", { class: "muted small", text: e.message })); }
+          }
+        } })
+      : el("a", { class: "btn sm ghost", href: url(m, "download"), text: "Download" });
+    return el("li", { class: "comp-row" }, el("div", { class: "comp-line" }, badge(m),
+      el("span", { class: "comp-name", text: m.name, title: m.name }), el("span", { class: "muted small", text: fmtSize(m.size) }), btn), extra);
+  });
+  const sec = el("section", { class: "sec zip-inside" },
+    el("h3", { text: `Inside this ZIP · ${r.members.length} file${r.members.length === 1 ? "" : "s"}` }),
+    models.length ? el("ul", { class: "comp-list" }, modelRows) : el("p", { class: "muted small", text: "No 3D models inside." }),
+    pics.length ? el("div", { class: "comp-pics" }, pics.map((m, k) => el("button", { type: "button", class: "comp-pic", title: m.name,
+      onclick: () => lightbox(lbList, k) }, el("img", { src: url(m, "thumb"), alt: short(m.name), loading: "lazy" })))) : null,
+    restRows.length ? el("ul", { class: "comp-list" }, restRows) : null,
+    !r.indexed ? el("p", { class: "muted small", text: "Still reading this ZIP in the background: its picture and search words come shortly." }) : null);
+  return { el: sec, firstModel: models[0] ? models[0].name : null };
+}
+
 // ---------- 3D view (one WebGL viewer, reused; three.js loads on first use) ----------
 const VIEW3D_EXTS = ["stl", "obj", "3mf"];
 let V3 = null;
@@ -311,14 +361,14 @@ function make3dPanel() {
     viewBtn("top", "Top"), smoothBtn, wireBtn, fullBtn);
   const wrap = el("div", { class: "cover big v3d" }, plates, bar, status);
   const info = el("div", { class: "v3d-info" });
-  let wire = false, ctl = null, file = null;
+  let wire = false, ctl = null, file = null, member = null;
   wireBtn.addEventListener("click", () => { wire = !wire; wireBtn.setAttribute("aria-pressed", String(wire)); V3 && V3.api.wireframe(wire); });
   smoothBtn.addEventListener("click", () => { if (!V3) return; V3.api.setSmooth(!V3.api.isSmooth()); smoothBtn.setAttribute("aria-pressed", String(V3.api.isSmooth())); });
   fullBtn.addEventListener("click", () => { wrap.classList.toggle("full"); V3 && V3.api.resize(); });
   wrap.addEventListener("keydown", (e) => { if (e.key === "Escape" && wrap.classList.contains("full")) { e.stopPropagation(); e.preventDefault(); wrap.classList.remove("full"); } });
   const say = (text, bad = false) => { status.hidden = !text; status.textContent = text || ""; status.classList.toggle("bad", bad); };
-  async function load(f, plate) {
-    file = f;
+  async function load(f, plate, mem = null) {
+    file = f; member = mem;
     if (ctl) ctl.abort();
     ctl = new AbortController();
     const mine = ctl;
@@ -330,13 +380,14 @@ function make3dPanel() {
     v.api.wireframe(wire);
     v.api.start();
     try {
-      const h = await v.api.load(`api/files/${f.id}/mesh${plate ? `?plate=${plate}` : ""}`, mine.signal);
+      const base = mem ? `api/files/${f.id}/zip/mesh?${new URLSearchParams({ name: mem })}` : `api/files/${f.id}/mesh`;
+      const h = await v.api.load(`${base}${plate ? `${mem ? "&" : "?"}plate=${plate}` : ""}`, mine.signal);
       if (mine !== ctl) return;
       say("");
       smoothBtn.setAttribute("aria-pressed", String(v.api.isSmooth()));
       plates.replaceChildren(...(h.plates.length > 1 ? h.plates.map((p) => el("button", {
         type: "button", class: "v3d-btn" + (p.n === h.plate ? " on" : ""), text: p.name || `Plate ${p.n}`,
-        onclick: () => load(file, p.n) })) : []));
+        onclick: () => load(file, p.n, member) })) : []));
       const [w, d, ht] = h.size.map((x) => (Math.round(x * 10) / 10).toString());
       const facts = [`${w} × ${d} × ${ht} mm`, `${h.volume_cm3} cm³`, `≈ ${Math.round(h.solid_pla_g)} g if printed solid in PLA`];
       if (h.sliced && (h.sliced.weight_g || h.sliced.time_s)) facts.push(`slicer: ${[h.sliced.weight_g && `${h.sliced.weight_g} g`, h.sliced.time_s && fmtTime(h.sliced.time_s)].filter(Boolean).join(", ")}`);
@@ -364,15 +415,17 @@ function showModel(g) {
   const picBtn = el("button", { type: "button", text: "Pictures" });
   const d3Btn = el("button", { type: "button", text: "3D" });
   const modeSeg = el("div", { class: "seg mode-seg", role: "group", "aria-label": "Pictures or 3D view" }, picBtn, d3Btn);
-  let selected = null, cur = null, mode3d = want3d();
+  let selected = null, cur = null, mode3d = want3d(), curMember = null, zipSec = null;
   const applyMode = () => {
-    const can = cur && VIEW3D_EXTS.includes(cur.ext) && cur.status !== "missing";
+    const isZip = cur && cur.ext === "zip";
+    const can = cur && cur.status !== "missing" && (isZip ? !!curMember : VIEW3D_EXTS.includes(cur.ext));
     const on = mode3d && can;
     d3Btn.disabled = !can;
-    d3Btn.title = can ? "Turn it around, zoom, measure" : "No 3D view for this kind of file";
+    d3Btn.title = can ? "Turn it around, zoom, measure" : isZip ? "Pick a model inside the ZIP" : "No 3D view for this kind of file";
     picBtn.setAttribute("aria-pressed", String(!on)); d3Btn.setAttribute("aria-pressed", String(on));
     v.hidden = on; p3.wrap.hidden = !on; p3.info.hidden = !on;
-    if (on) p3.load(cur); else { p3.stop(); if (V3) V3.api.stop(); }
+    pictureOf.textContent = cur ? (isZip && on && curMember ? `${cur.name} › ${curMember}` : cur.name) : "";
+    if (on) p3.load(cur, null, isZip ? curMember : null); else { p3.stop(); if (V3) V3.api.stop(); }
   };
   const setMode = (on) => { mode3d = on; try { localStorage.setItem("pl.view3d", on ? "1" : "0"); } catch {} applyMode(); };
   picBtn.addEventListener("click", () => setMode(false));
@@ -381,8 +434,19 @@ function showModel(g) {
     if (selected) selected.classList.remove("selected");
     selected = li; li.classList.add("selected");
     cur = f;
+    curMember = null;
     v.set([...plateImages(f), ...compPics]);
     pictureOf.textContent = f.name;
+    if (zipSec) { zipSec.remove(); zipSec = null; }
+    if (f.ext === "zip" && f.status !== "missing") {
+      zipSection(f, (name, show3d) => { curMember = name; if (show3d) setMode(true); else applyMode(); }).then((sec) => {
+        if (cur !== f || !sec) return;
+        zipSec = sec.el;
+        if (sec.firstModel && !curMember) curMember = sec.firstModel;
+        $("modelBody").children[0].after(zipSec);
+        applyMode();
+      });
+    }
     applyMode();
   };
   const pictureOf = el("p", { class: "picture-of" });
@@ -1005,6 +1069,8 @@ function dupeCard(g, files) {
       const extra = el("span", { class: "muted small dupe-where", text: `${myPath(f.pc_folder) || f.folder || "/"} ${f.first_seen ? ` · added ${fmtDate(f.first_seen)}` : ""}` });
       li.querySelector(".info").append(extra);
       if (g.scales) li.querySelector(".info").append(el("span", { class: "chip", text: `${g.scales[id]}% size` }));
+      if (g.inside && g.inside[id]) li.querySelector(".info").append(el("span", { class: "chip", text: `also in the ZIP as ${g.inside[id].split("/").pop()}` }));
+      if (g.zip === id) li.querySelector(".info").append(el("span", { class: "chip", text: "the ZIP" }));
       if (id === g.keep) li.append(el("span", { class: "keep", text: "Suggested keep" }));
       return li;
     }));

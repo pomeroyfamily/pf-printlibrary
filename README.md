@@ -92,12 +92,21 @@ the picture viewer, readmes open inline, PDFs open in a new tab, videos play in 
 full-size view (← → to step). In a folder that mixes different models, only files whose name shares a word with
 the model are shown. Only files inside the scan folders, of those kinds, are ever served.
 
+## Inside ZIPs
+
+ZIPs are read in place, never unpacked into the model folders. Each ZIP is read once in the background: the
+names inside become searchable, the ZIP gets a picture (a 3MF's plate, a picture inside, or a drawn STL), and a ZIP
+holding 3D models shows up as a model. Its panel lists what's inside: **3D** shows a model member in the 3D view,
+**Download** hands a member to the browser, pictures open full size, readmes and PDFs open in place. RAR and 7z
+are not read yet.
+
 ## Duplicates
 
 The **Duplicates** view groups files that are the same thing and says why: *Same file* (identical bytes),
 *Same mesh* (STL/OBJ with the same triangles, volume and area: re-exported, renamed or turned), *Scaled copy*
 (same shape, different size), *Same folder* / *Folder copy* (a folder whose files are all in another one) and
-*Moved*. Each group suggests one to keep (not in a downloads/dump folder, no "(1)"/"copy" in the name, oldest).
+*Moved*, *Zipped copy* (a loose file that's also inside a ZIP) and *Unpacked ZIP* (every model in a ZIP is
+also unpacked somewhere). Each group suggests one to keep (not in a downloads/dump folder, no "(1)"/"copy" in the name, oldest).
 Print Library never deletes or moves anything; open the folder or copy the path to tidy up. STL/OBJ shape
 fingerprints are taken during scans; files scanned by older versions get one in a slow background pass.
 

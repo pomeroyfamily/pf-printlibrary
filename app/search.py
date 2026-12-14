@@ -20,6 +20,12 @@ from .db import Database
 
 MAX_GROUPS = 200
 MODEL_EXTS = ("3mf", "stl", "obj")
+MODEL_SQL = "(ext IN ('3mf','stl','obj') OR (ext='zip' AND members > 0))"
+
+
+def is_model(r) -> bool:
+    """3MF / STL / OBJ, or a ZIP with models inside."""
+    return r["ext"] in MODEL_EXTS or (r["ext"] == "zip" and bool(r["members"]))
 MESH_EXTS = ("stl", "obj")
 FOLDER_GROUP = "\x00folder"   # group key for "the whole folder is one model"
 
@@ -193,7 +199,7 @@ def search(db: Database, vocab: Vocabulary, q: str, *, include_missing: bool = F
     if ext:
         rows = [r for r in rows if r["ext"] == ext.lower()]
     if not db.get_settings().get("show_other_files"):
-        rows = [r for r in rows if r["ext"] in MODEL_EXTS]
+        rows = [r for r in rows if is_model(r)]
 
     text_ids = set(tier) - tag_only
     groups = group_rows(db, rows, tier, qwords)
@@ -231,7 +237,7 @@ def group_rows(db: Database, rows, tier: dict[int, int] | None = None,
     for (root, folder) in folder_tier:
         statuses = "('ok','missing')" if any(r["status"] == "missing" for r in rows) else "('ok')"
         members = db.query(f"SELECT * FROM files WHERE root=? AND folder=? AND status IN {statuses}", (root, folder))
-        members = [m for m in members if show_other or m["ext"] in MODEL_EXTS]
+        members = [m for m in members if show_other or is_model(m)]
         by_key[(root, folder, FOLDER_GROUP)] = members
         if tier is not None:
             for m in members:
@@ -321,13 +327,14 @@ def file_dict(r, copies: int = 1) -> dict:
         "thumb": r["thumb"],
         "thumbs": pictures(r),
         "copies": copies,
+        "members": r["members"],
     }
 
 
 def browse(db: Database, *, sort: str = "newest", family: str | None = None, ext: str | None = None,
            kind: str | None = None, offset: int = 0, limit: int = 60) -> dict:
     """Every model in the catalog, a page at a time."""
-    only = "" if db.get_settings().get("show_other_files") else "AND ext IN ('3mf','stl','obj')"
+    only = "" if db.get_settings().get("show_other_files") else f"AND {MODEL_SQL}"
     rows = db.query(f"SELECT * FROM files WHERE status='ok' {only}")
     if family:
         rows = [r for r in rows if (r["printer_family"] or "").lower() == family.lower()]

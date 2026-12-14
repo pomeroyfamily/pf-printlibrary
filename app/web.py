@@ -1,24 +1,28 @@
 """Web API + page for Print Library."""
 from __future__ import annotations
 
+import hashlib
 import mimetypes
 import os
+import urllib.parse
+import zipfile
 import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Query
-from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse
+from fastapi.responses import StreamingResponse, FileResponse, HTMLResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import __version__, ai, companions, dupes, mesh3d, names
+from . import __version__, ai, companions, dupes, mesh3d, names, zips
 from .config import Config, load_config
 from .db import DEFAULT_SETTINGS, Database
 from .guard import Guard
 from .helper import install_script
 from .ai import Tagger
 from .scanner import AutoScan, Scanner
+from .scanner import store_thumb as scanner_store_thumb
 from .search import Vocabulary, browse, file_dict, search
 from . import tree
 
@@ -65,11 +69,14 @@ def create_app(cfg: Config | None = None) -> FastAPI:
     ai.init_schema(db)
     dupes.init_schema(db)
     fingerprints = dupes.Fingerprinter(db)
+    zips.init_schema(db)
+    zipper = zips.ZipIndexer(db, cfg.thumbs_dir, cfg.data_dir / "tmp")
     tagger = Tagger(db, cfg.thumbs_dir, key_from_env=os.environ.get("ANTHROPIC_API_KEY") or None)
 
     def after_scan(status: str) -> None:
         ai.reindex(db)   # new copies of already-tagged pictures become searchable by tag
         fingerprints.start()   # STL/OBJ the scan didn't fingerprint (scanned before fingerprints existed)
+        zipper.start()         # ZIPs not read yet: names inside, a picture, zipped copies
         if status == "done" and db.get_settings().get("ai_auto") and tagger.api_key() and not tagger.is_running():
             tagger.start(label="new files")
 
@@ -79,16 +86,19 @@ def create_app(cfg: Config | None = None) -> FastAPI:
     async def lifespan(_app):
         auto.start()
         fingerprints.start()
+        zipper.start()
         yield
         auto.stop()
         tagger.stop()
         fingerprints.stop()
+        zipper.stop()
         scanner.stop()
         scanner.wait(5)
         db.close()
 
     app = FastAPI(title="Print Library", version=__version__, lifespan=lifespan, docs_url=None, redoc_url=None)
     app.state.db, app.state.scanner, app.state.cfg, app.state.tagger = db, scanner, cfg, tagger
+    app.state.zipper, app.state.fingerprints = zipper, fingerprints
 
     # ---- helpers ----------------------------------------------------------------------------------------
     def server_roots() -> list[str]:
@@ -240,6 +250,96 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         mt = mimetypes.guess_type(p)[0] or "application/octet-stream"
         return FileResponse(p, media_type=mt, content_disposition_type="inline", filename=os.path.basename(p))
 
+    # ---- inside ZIPs -----------------------------------------------------------------------------------
+    def _zip_row(fid: int):
+        r = db.one("SELECT path, hash, ext FROM files WHERE id=?", (fid,))
+        if not r or r["ext"] != "zip" or not os.path.isfile(r["path"]):
+            raise HTTPException(404, "ZIP not found")
+        return r
+
+    def _member(z, name: str):
+        try:
+            info = z.getinfo(name)
+        except KeyError:
+            raise HTTPException(404, "Not in this ZIP")
+        if not zips.visible(info):
+            raise HTTPException(404, "Not in this ZIP")
+        return info
+
+    @app.get("/api/files/{fid}/zip")
+    def api_zip(fid: int):
+        r = _zip_row(fid)
+        try:
+            members = zips.list_members(r["path"])
+        except (zipfile.BadZipFile, OSError) as e:
+            raise HTTPException(422, f"Couldn't read the ZIP: {e}")
+        return {"members": members, "pc_path": cfg.to_pc(r["path"]),
+                "indexed": bool(db.one("SELECT 1 AS x FROM zip_index WHERE zip_hash=?", (r["hash"],)))}
+
+    @app.get("/api/files/{fid}/zip/file")
+    def api_zip_file(fid: int, name: str, view: str = "file"):
+        r = _zip_row(fid)
+        z = zipfile.ZipFile(r["path"])
+        try:
+            info = _member(z, name)
+        except HTTPException:
+            z.close()
+            raise
+        try:
+            base = name.rsplit("/", 1)[-1]
+            k = zips.kind(name)
+            if view == "thumb":
+                if k != "image" or info.file_size > 40 * 1024 * 1024:
+                    raise HTTPException(400, "Not a picture")
+                key = scanner_store_thumb(cfg.thumbs_dir, z.read(name))
+                if not key:
+                    raise HTTPException(422, "Couldn't read the picture")
+                return FileResponse(cfg.thumbs_dir / key, media_type="image/webp",
+                                    headers={"Cache-Control": "private, max-age=86400"})
+            if view == "text":
+                if k != "text":
+                    raise HTTPException(400, "Not a text file")
+                with z.open(name) as f:
+                    raw = f.read(companions.TEXT_LIMIT + 1)
+                return {"name": base, "text": raw[:companions.TEXT_LIMIT].decode("utf-8", "replace")}
+        finally:
+            if view in ("thumb", "text"):
+                z.close()
+        # stream the member out of the ZIP (nothing is unpacked to disk)
+        mt = "text/plain; charset=utf-8" if k == "text" else (mimetypes.guess_type(base)[0] or "application/octet-stream")
+        inline = k in ("image", "pdf", "text") and view != "download"
+        quoted = urllib.parse.quote(base)
+
+        def stream():
+            try:
+                with z.open(name) as f:
+                    while chunk := f.read(1024 * 1024):
+                        yield chunk
+            finally:
+                z.close()
+        return StreamingResponse(stream(), media_type=mt, headers={
+            "Content-Length": str(info.file_size),
+            "Content-Disposition": f"{'inline' if inline else 'attachment'}; filename*=UTF-8''{quoted}"})
+
+    @app.get("/api/files/{fid}/zip/mesh")
+    def api_zip_mesh(fid: int, name: str, plate: int | None = Query(None, ge=1, le=999)):
+        r = _zip_row(fid)
+        ext = name.rsplit(".", 1)[-1].lower() if "." in name else ""
+        if ext not in mesh3d.VIEWABLE:
+            raise HTTPException(400, "No 3D view for this kind of file")
+        key = hashlib.blake2b(f"{r['hash']}|{name}".encode(), digest_size=20).hexdigest()
+
+        def unpack():
+            with zipfile.ZipFile(r["path"]) as z:
+                _member(z, name)
+                return zips.extract_temp(z, name, cfg.data_dir / "tmp")
+        try:
+            p = mesh3d.cached(cfg.data_dir / "mesh", key, unpack, ext, plate)
+        except (ValueError, OSError, KeyError, zipfile.BadZipFile) as e:
+            raise HTTPException(422, f"Couldn't read the model: {e}")
+        return FileResponse(p, media_type="application/octet-stream",
+                            headers={"Content-Encoding": "gzip", "Cache-Control": "private, max-age=86400"})
+
     @app.get("/api/duplicates")
     def api_duplicates():
         """Duplicate review: groups with a reason and a suggested file to keep. Nothing is deleted or moved."""
@@ -260,6 +360,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
                 x["pc_folder"] = cfg.to_pc(x["root"] + ("/" + x["folder"] if x["folder"] else ""))
         res["files"] = files
         res["fingerprints"] = fingerprints.progress
+        res["zips"] = zipper.progress
         res["totals"] = {"groups": len(res["groups"]) + len(res["folders"]),
                          "freeable": sum(g["freeable"] for g in res["groups"]) + sum(g["freeable"] for g in res["folders"])}
         return res

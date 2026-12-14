@@ -391,7 +391,8 @@ class Tagger:
             "SELECT image FROM ai_captions WHERE model=? AND prompt_ver=? AND error IS NULL", (model, PROMPT_VER))}
         out, seen = [], set()
         for r in self.db.query("SELECT id, name, folder, root, designer, thumb, thumbs FROM files "
-                               "WHERE status='ok' AND ext IN ('3mf','stl','obj') ORDER BY first_seen DESC, id DESC"):
+                               "WHERE status='ok' AND (ext IN ('3mf','stl','obj') OR (ext='zip' AND members > 0)) "
+                               "ORDER BY first_seen DESC, id DESC"):
             img = subject_image(r)
             if not img or img in done or img in seen:
                 continue

@@ -239,6 +239,41 @@ def find(db: Database) -> dict:
     for fg in folder_groups:
         fg.pop("hashes", None)
 
+    # zipped copies: a loose file that's also inside a ZIP; a ZIP whose models are all unpacked somewhere
+    zip_rows: dict[str, list] = {}
+    for r in ok:
+        if r["ext"] == "zip":
+            zip_rows.setdefault(r["hash"], []).append(r)
+    members: dict[str, list] = {}
+    for m in db.query("SELECT zip_hash, name, size, ext, hash FROM zip_members"):
+        if m["zip_hash"] in zip_rows:
+            members.setdefault(m["zip_hash"], []).append(m)
+    zipped = []
+    for zh, ms in members.items():
+        models = [m for m in ms if m["ext"] in ("3mf", "stl", "obj")]
+        found = [m for m in models if m["hash"] and m["hash"] in by_hash]
+        if not found:
+            continue
+        zrow = sorted(zip_rows[zh], key=_keep_score)[0]
+        loose = []
+        for m in found:
+            for r in by_hash[m["hash"]]:
+                if r["id"] not in {x["id"] for x in loose}:
+                    loose.append(r)
+        inside = {m["hash"]: m["name"] for m in found}
+        if len(found) == len(models):
+            zipped.append({"reason": "zipped", "label": "Unpacked ZIP", "keep": sorted(loose, key=_keep_score)[0]["id"],
+                           "files": [r["id"] for r in sorted(loose, key=_keep_score)] + [zrow["id"]], "zip": zrow["id"],
+                           "inside": {r["id"]: inside[r["hash"]] for r in loose},
+                           "note": f"All {len(models)} model file{'s' if len(models) > 1 else ''} in this ZIP are also unpacked",
+                           "freeable": zrow["size"] or 0})
+        else:
+            zipped.append({"reason": "zipped", "label": "Zipped copy", "keep": sorted(loose, key=_keep_score)[0]["id"],
+                           "files": [r["id"] for r in sorted(loose, key=_keep_score)] + [zrow["id"]], "zip": zrow["id"],
+                           "inside": {r["id"]: inside[r["hash"]] for r in loose},
+                           "note": f"{len(found)} of the {len(models)} models in this ZIP are also unpacked", "freeable": 0})
+    groups += zipped
+
     # moved: missing entry, exact copy still present
     moved = []
     for r in files:

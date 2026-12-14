@@ -422,3 +422,5 @@ main { padding-top: 12px; }
   .dupe-row .dupe-main { flex-basis: calc(100% - 60px); }
   .dupe-row .comp-name { white-space: normal; overflow-wrap: anywhere; }
 }
+.zip-model.selected { outline: 2px solid var(--printing); outline-offset: 2px; border-radius: 8px; }
+.ext.ezip { color: var(--paused); }

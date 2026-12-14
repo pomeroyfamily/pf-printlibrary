@@ -14,6 +14,7 @@ triangle density). Results are cached on disk next to the thumbnails; the model 
 from __future__ import annotations
 
 import gzip
+import os
 import json
 import re
 import struct
@@ -400,7 +401,7 @@ def prune(cache_dir: Path, limit_mb: int | None = None) -> None:
         total -= st.st_size
 
 
-def cached(cache_dir: Path, file_hash: str, path: str, ext: str, plate: int | None) -> Path:
+def cached(cache_dir: Path, file_hash: str, path, ext: str, plate: int | None) -> Path:
     """Gzipped payload on disk, built on first request (all plates of a file at once)."""
     cache_dir.mkdir(parents=True, exist_ok=True)
     name = lambda n: cache_dir / f"{file_hash}-p{n}-v{VERSION}.plm.gz"   # noqa: E731
@@ -415,7 +416,14 @@ def cached(cache_dir: Path, file_hash: str, path: str, ext: str, plate: int | No
     with _build_lock:
         if want.exists():
             return want
-        built = build_payloads(path, ext)
+        if callable(path):        # a ZIP member: unpacked to a temp file only when it has to be read
+            src = path()
+            try:
+                built = build_payloads(src, ext)
+            finally:
+                os.unlink(src)
+        else:
+            built = build_payloads(path, ext)
         for n, data in built.items():
             tmp = name(n).with_suffix(".tmp")
             with gzip.open(tmp, "wb", compresslevel=5) as f:
