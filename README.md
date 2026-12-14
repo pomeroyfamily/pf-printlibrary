@@ -74,6 +74,17 @@ A PC that maps the NAS under a different letter: ⚙ → *My drive is* `X:\`.
 
 Scan folders, rescan interval, slicer names and file types are set in the page (⚙).
 
+## 3D view
+
+In a model's panel, switch **Pictures | 3D** to turn the selected STL / OBJ / 3MF around: drag to rotate,
+right-drag or two fingers to pan, wheel or pinch to zoom; 3/4, Front, Side and Top views; Smooth / flat shading;
+Wire; ⤢ for a bigger view. 3MF projects show each plate with its objects in place, in their filament colours,
+including paint-on colours. Under the view: size (W × D × H mm), volume, weight if printed solid in PLA, and the
+slicer's weight and time when the 3MF was sliced. The server prepares each file once (a few seconds for big
+painted 3MFs) and caches it under `/data/mesh` (`PL_MESH_CACHE_MB`, default 4096). Plates over 1.2M triangles
+(`PL_VIEW_TRIS`) are simplified for the browser with quadric decimation; size and volume come from the full model.
+three.js (MIT) is bundled in `app/static/vendor`.
+
 ## AI tags
 
 ⚙ → **AI tags**: paste an Anthropic API key (console.anthropic.com), then **Tag 50** to try it or **Tag everything**.
