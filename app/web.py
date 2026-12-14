@@ -22,6 +22,16 @@ from .guard import Guard
 from .helper import install_script
 from .ai import Tagger
 from .scanner import AutoScan, Scanner
+
+
+class RevalidatedStatic(StaticFiles):
+    """Static files with Cache-Control: no-cache, so an update never pairs a new page with old cached CSS/JS.
+    An unchanged file costs a 304 (ETag), so it's cheap on the LAN."""
+
+    def file_response(self, *args, **kwargs):
+        resp = super().file_response(*args, **kwargs)
+        resp.headers["Cache-Control"] = "no-cache"
+        return resp
 from .scanner import store_thumb as scanner_store_thumb
 from .search import Vocabulary, browse, file_dict, search
 from . import tree
@@ -132,7 +142,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         html = html.replace("<html ", f'<html data-v="{__version__}" ', 1)
         return HTMLResponse(html, headers={"Cache-Control": "no-cache"})
 
-    app.mount("/static", StaticFiles(directory=STATIC), name="static")
+    app.mount("/static", RevalidatedStatic(directory=STATIC), name="static")
 
     # ---- search / browse --------------------------------------------------------------------------------
     @app.get("/api/search")

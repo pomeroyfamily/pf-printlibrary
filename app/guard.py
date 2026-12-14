@@ -19,8 +19,8 @@ SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
 PAGE_CSP = "; ".join([
     "default-src 'self'",
     "script-src 'self'",
-    "style-src 'self' https://fonts.googleapis.com",
-    "font-src https://fonts.gstatic.com",
+    "style-src 'self'",
+    "font-src 'self'",
     "img-src 'self' data:",
     "connect-src 'self'",
     "frame-ancestors 'self'",              # shown inside PrintFloor (same address), never by other sites,
