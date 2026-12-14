@@ -599,7 +599,7 @@ async function runSearch() {
       $("emptyText").textContent = "Try All printers / All types / All kinds.";
     } else {
       $("emptyTitle").textContent = "Nothing cataloged yet";
-      $("emptyText").textContent = "Open Settings (⚙), pick the folders to scan, and press Scan now.";
+      $("emptyText").textContent = EMPTY_HOW;
     }
     $("summary").replaceChildren(...(r.groups.length ? summaryFor(r, q) : []));
     updateMore();
@@ -814,6 +814,8 @@ async function showCompare() {
 // ---------- settings ----------
 let pickCurrent = "";
 let draftRoots = [];
+// in PrintFloor the gear is gone: Settings is in PrintFloor's menu (PrintLibrary)
+const EMPTY_HOW = (inShell ? "Open Settings → PrintLibrary → Settings" : "Open Settings (⚙)") + ", pick the folders to scan, and press Scan now.";
 async function openSettings() {
   SETTINGS = await api("api/settings");
   draftRoots = [...SETTINGS.scan_roots];
@@ -963,7 +965,7 @@ async function showFolder(path) {
     : [nd ? "Scan folders" : ""]));
   $("empty").hidden = nd + nf > 0;
   $("emptyTitle").textContent = folderPath ? "Nothing here" : "Nothing cataloged yet";
-  $("emptyText").textContent = folderPath ? "" : "Open Settings (⚙), pick the folders to scan, and press Scan now.";
+  $("emptyText").textContent = folderPath ? "" : EMPTY_HOW;
   window.scrollTo(0, 0);
 }
 
@@ -1088,7 +1090,7 @@ async function showTree() {
   $("summary").replaceChildren(rows.length ? "Scan folders" : "");
   $("empty").hidden = rows.length > 0;
   $("emptyTitle").textContent = "Nothing cataloged yet";
-  $("emptyText").textContent = "Open Settings (⚙), pick the folders to scan, and press Scan now.";
+  $("emptyText").textContent = EMPTY_HOW;
   if (rows.length === 1) rows[0].expand();
 }
 
@@ -1135,6 +1137,12 @@ function init() {
   new IntersectionObserver((es) => { if (es.some((e) => e.isIntersecting)) loadMore(); },
     { rootMargin: "800px 0px" }).observe($("more"));
   $("settingsBtn").addEventListener("click", openSettings);
+  // Inside PrintFloor: Settings lives in PrintFloor's Settings menu (PrintLibrary flyout), like PrintFloor's own
+  try {
+    if (inShell && window.top.pfShell.setMenu?.(window, [{ label: "Settings", run: () => openSettings() }]) === true) {
+      $("settingsBtn").hidden = true;
+    }
+  } catch (_) { /* older PrintFloor: keep the gear */ }
   for (const d of document.querySelectorAll("dialog")) {
     d.addEventListener("click", (e) => { if (e.target === d || e.target.closest("[data-close]")) d.close(); });
   }
