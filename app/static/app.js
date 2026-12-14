@@ -128,12 +128,12 @@ function viewer(cls, opts = {}) {
   const show = () => {
     const has = list.length > 0;
     img.hidden = !has; none.hidden = has;
-    if (has) img.src = `api/thumbs/${list[i].thumb}`;
+    if (has) img.src = list[i].src || `api/thumbs/${list[i].thumb}`;
     const multi = list.length > 1;
     prev.hidden = next.hidden = label.hidden = !multi;
     const it = list[i] || {};
     const what = it.kind === "photo" ? `Photo ${it.n}` : it.kind === "render" ? "Preview"
-      : it.kind === "part" ? "Part" : `Plate ${it.n}`;
+      : it.kind === "part" ? "Part" : it.kind === "picture" ? "Picture" : `Plate ${it.n}`;
     label.textContent = multi ? `${what} · ${i + 1}/${list.length}` : "";
   };
   const step = (d, e) => { if (e) { e.stopPropagation(); e.preventDefault(); } if (list.length > 1) { i = (i + d + list.length) % list.length; show(); } };
@@ -148,7 +148,13 @@ function viewer(cls, opts = {}) {
     if (Math.abs(dx) > 40 && list.length > 1) { step(dx < 0 ? 1 : -1); box.dataset.swiped = "1"; setTimeout(() => delete box.dataset.swiped, 300); }
   });
   box.addEventListener("click", (e) => { if (box.dataset.swiped) { e.stopPropagation(); e.preventDefault(); } }, true);
-  box.set = (images) => { list = images || []; i = 0; show(); };
+  box.set = (images, at = 0) => { list = images || []; i = Math.min(at, Math.max(0, list.length - 1)); show(); };
+  box.items = () => list;
+  box.index = () => i;
+  if (opts.zoom) {          // click the picture: full-size view
+    img.classList.add("zoomable");
+    img.addEventListener("click", (e) => { if (!box.dataset.swiped && list.length) { e.stopPropagation(); lightbox(list, i); } });
+  }
   return box;
 }
 function plateImages(f) {
@@ -205,6 +211,76 @@ function aiFacts(a) {
   if (a.mature) bits.push(el("span", { class: "chip warn", text: "Mature" }));
   return bits.length ? el("div", { class: "chips facts" }, bits) : null;
 }
+// ---------- full-size pictures ----------
+function lightbox(list, start = 0) {
+  const d = $("lightbox");
+  let i = start;
+  const img = d.querySelector("img"), label = d.querySelector(".lb-label");
+  const show = () => {
+    const it = list[i];
+    img.src = it.full || it.src || `api/thumbs/${it.thumb}`;
+    label.textContent = `${it.name || (it.kind === "photo" ? `Photo ${it.n}` : it.kind === "render" ? "Preview" : `Plate ${it.n}`)}${list.length > 1 ? ` · ${i + 1}/${list.length}` : ""}`;
+    for (const b of d.querySelectorAll(".lb-nav")) b.hidden = list.length < 2;
+  };
+  d.onkeydown = (e) => {
+    if (e.key === "ArrowLeft") { i = (i - 1 + list.length) % list.length; show(); }
+    if (e.key === "ArrowRight") { i = (i + 1) % list.length; show(); }
+  };
+  d.querySelector(".lb-prev").onclick = () => { i = (i - 1 + list.length) % list.length; show(); };
+  d.querySelector(".lb-next").onclick = () => { i = (i + 1) % list.length; show(); };
+  d.querySelector(".lb-close").onclick = () => d.close();
+  d.onclick = (e) => { if (e.target === d) d.close(); };
+  show();
+  d.showModal();
+}
+
+// ---------- files that come with a model (pictures, PDFs, readmes, videos in its folder) ----------
+async function loadCompanions(g) {
+  const f = g.files[0];
+  if (!f) return [];
+  try { return (await api(`api/files/${f.id}/companions`)).items; } catch { return []; }
+}
+const compUrl = (it, view = "file") => `api/companion?${new URLSearchParams({ path: it.path, view })}`;
+function companionPictures(items) {
+  return items.filter((it) => it.kind === "image").map((it) => ({ kind: "picture", name: it.name, src: compUrl(it, "thumb"), full: compUrl(it) }));
+}
+function companionsSection(items, onPicture) {
+  if (!items.length) return null;
+  const pics = items.filter((it) => it.kind === "image");
+  const docs = items.filter((it) => it.kind !== "image");
+  const icon = { pdf: "PDF", text: "TXT", video: "VID" };
+  const rows = docs.map((it) => {
+    const extra = el("div", { class: "comp-extra", hidden: true });
+    let open = false;
+    const toggle = async () => {
+      open = !open; extra.hidden = !open; btn.textContent = open ? "Hide" : it.kind === "video" ? "Play" : "Show";
+      if (open && !extra.childNodes.length) {
+        if (it.kind === "text") {
+          try { const r = await api(compUrl(it, "text")); extra.append(el("pre", { class: "comp-text", text: r.text })); }
+          catch (e) { extra.append(el("p", { class: "muted small", text: e.message })); }
+        } else if (it.kind === "video") {
+          extra.append(el("video", { src: compUrl(it), controls: true, preload: "metadata", class: "comp-video" }));
+        }
+      }
+      if (!open) for (const v of extra.querySelectorAll("video")) v.pause();
+    };
+    const btn = it.kind === "pdf"
+      ? el("a", { class: "btn sm", href: compUrl(it), target: "_blank", rel: "noopener", text: "Open" })
+      : el("button", { type: "button", class: "btn sm", text: it.kind === "video" ? "Play" : "Show", onclick: toggle });
+    return el("li", { class: "comp-row" },
+      el("div", { class: "comp-line" },
+        el("span", { class: `ext e${it.kind}`, text: icon[it.kind] }),
+        el("span", { class: "comp-name", text: it.name, title: it.name }),
+        el("span", { class: "muted small", text: fmtSize(it.size) }), btn),
+      extra);
+  });
+  return el("section", { class: "sec companions" },
+    el("h3", { text: "With this model" }),
+    pics.length ? el("div", { class: "comp-pics" }, pics.map((it, k) => el("button", { type: "button", class: "comp-pic", title: it.name,
+      onclick: () => onPicture(k) }, el("img", { src: compUrl(it, "thumb"), alt: it.name, loading: "lazy" })))) : null,
+    rows.length ? el("ul", { class: "comp-list" }, rows) : null);
+}
+
 // ---------- 3D view (one WebGL viewer, reused; three.js loads on first use) ----------
 const VIEW3D_EXTS = ["stl", "obj", "3mf"];
 let V3 = null;
@@ -278,8 +354,9 @@ function showModel(g) {
   const where = el("p", { class: "where", text: folderText(g) });
   const searchFolder = el("button", { type: "button", class: "btn sm ghost", text: "Search this folder",
     onclick: () => { $("modelDlg").close(); $("q").value = g.folder.split("/").pop() || ""; runSearch(); } });
-  const v = viewer("cover big");
+  const v = viewer("cover big", { zoom: true });
   const p3 = make3dPanel();
+  let compPics = [];
   const picBtn = el("button", { type: "button", text: "Pictures" });
   const d3Btn = el("button", { type: "button", text: "3D" });
   const modeSeg = el("div", { class: "seg mode-seg", role: "group", "aria-label": "Pictures or 3D view" }, picBtn, d3Btn);
@@ -300,7 +377,7 @@ function showModel(g) {
     if (selected) selected.classList.remove("selected");
     selected = li; li.classList.add("selected");
     cur = f;
-    v.set(plateImages(f));
+    v.set([...plateImages(f), ...compPics]);
     pictureOf.textContent = f.name;
     applyMode();
   };
@@ -318,6 +395,19 @@ function showModel(g) {
   const first = g.files.indexOf(defaultFile(g));
   select(g.files[first], rows[first]);
   $("modelDlg").showModal();
+  const token = (showModel.token = (showModel.token || 0) + 1);
+  loadCompanions(g).then((items) => {
+    if (token !== showModel.token || !items.length) return;
+    compPics = companionPictures(items);
+    const at = v.index();
+    v.set([...plateImages(cur), ...compPics], at);
+    const sec = companionsSection(items, (k) => {
+      if (mode3d) setMode(false);
+      v.set([...plateImages(cur), ...compPics], plateImages(cur).length + k);
+      v.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    });
+    if (sec) $("modelBody").append(sec);
+  });
 }
 // ---------- AI tags (description + tag chips; one row until "+N more") ----------
 function searchFor(text) {

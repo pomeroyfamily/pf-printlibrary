@@ -1,6 +1,7 @@
 """Web API + page for Print Library."""
 from __future__ import annotations
 
+import mimetypes
 import os
 import time
 from contextlib import asynccontextmanager
@@ -11,7 +12,7 @@ from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import __version__, ai, mesh3d, names
+from . import __version__, ai, companions, mesh3d, names
 from .config import Config, load_config
 from .db import DEFAULT_SETTINGS, Database
 from .guard import Guard
@@ -186,6 +187,53 @@ def create_app(cfg: Config | None = None) -> FastAPI:
             raise HTTPException(422, f"Couldn't read the model: {e}")
         return FileResponse(p, media_type="application/octet-stream",
                             headers={"Content-Encoding": "gzip", "Cache-Control": "private, max-age=86400"})
+
+    @app.get("/api/files/{fid}/companions")
+    def api_companions(fid: int):
+        """Pictures, PDFs, readmes and videos in the file's folder (read from disk, not the catalog)."""
+        r = db.one("SELECT path, root, folder, stem FROM files WHERE id=?", (fid,))
+        if not r:
+            raise HTTPException(404, "No such file")
+        folder = os.path.dirname(r["path"])
+        stems = [x["stem"] or "" for x in db.query(
+            "SELECT DISTINCT stem FROM files WHERE root=? AND folder=? AND status='ok' AND ext IN ('3mf','stl','obj')",
+            (r["root"], r["folder"]))]
+        # one model (all names share a word, like its parts) or a mixed folder of different models
+        common = set.intersection(*(companions.words(x) for x in stems)) if stems else set()
+        crowded = len(stems) > 1 and not common
+        title = f"{r['stem'] or ''} {os.path.basename(folder)}"
+        items = companions.list_for(folder, title, crowded=crowded)
+        for it in items:
+            it.pop("mtime", None)
+        return {"folder": folder, "pc_folder": cfg.to_pc(folder), "items": items}
+
+    def _companion_path(path: str) -> str:
+        roots = db.get_settings().get("scan_roots") or []
+        if not path or not companions.kind_of(os.path.basename(path)) or not companions.inside(path, roots) \
+                or not os.path.isfile(path):
+            raise HTTPException(404, "Not found")
+        return path
+
+    @app.get("/api/companion")
+    def api_companion(path: str, view: str = "file"):
+        p = _companion_path(path)
+        kind = companions.kind_of(os.path.basename(p))
+        if view == "thumb":
+            if kind != "image":
+                raise HTTPException(400, "Not a picture")
+            try:
+                t = companions.image_thumb(p, cfg.thumbs_dir)
+            except Exception as e:
+                raise HTTPException(422, f"Couldn't read the picture: {e}")
+            return FileResponse(t, media_type="image/webp", headers={"Cache-Control": "private, max-age=86400"})
+        if view == "text":
+            if kind != "text":
+                raise HTTPException(400, "Not a text file")
+            return {"name": os.path.basename(p), "text": companions.read_text(p)}
+        if kind == "text":   # never let the browser render a user file as a page
+            return FileResponse(p, media_type="text/plain; charset=utf-8")
+        mt = mimetypes.guess_type(p)[0] or "application/octet-stream"
+        return FileResponse(p, media_type=mt, content_disposition_type="inline", filename=os.path.basename(p))
 
     @app.get("/api/thumbs/{name}")
     def api_thumb(name: str):

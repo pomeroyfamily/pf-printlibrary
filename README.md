@@ -85,6 +85,13 @@ painted 3MFs) and caches it under `/data/mesh` (`PL_MESH_CACHE_MB`, default 4096
 (`PL_VIEW_TRIS`) are simplified for the browser with quadric decimation; size and volume come from the full model.
 three.js (MIT) is bundled in `app/static/vendor`.
 
+## Files with a model
+
+A model's panel lists the pictures, PDFs, readmes and videos in its folder (**With this model**): pictures join
+the picture viewer, readmes open inline, PDFs open in a new tab, videos play in place. Click any picture for a
+full-size view (← → to step). In a folder that mixes different models, only files whose name shares a word with
+the model are shown. Only files inside the scan folders, of those kinds, are ever served.
+
 ## AI tags
 
 ⚙ → **AI tags**: paste an Anthropic API key (console.anthropic.com), then **Tag 50** to try it or **Tag everything**.
