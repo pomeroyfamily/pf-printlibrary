@@ -111,7 +111,7 @@ class Database:
         with self._lock:
             self.conn.executescript(SCHEMA)
             cols = {r[1] for r in self.conn.execute("PRAGMA table_info(files)")}
-            for col, typ in (("thumbs", "TEXT"), ("meta_ver", "INTEGER")):
+            for col, typ in (("thumbs", "TEXT"), ("meta_ver", "INTEGER"), ("members", "INTEGER")):
                 if col not in cols:  # catalogs made by older versions
                     self.conn.execute(f"ALTER TABLE files ADD COLUMN {col} {typ}")
             self.conn.execute("INSERT OR IGNORE INTO meta(key, value) VALUES('schema_version', ?)", (str(SCHEMA_VERSION),))

@@ -27,6 +27,7 @@
         <button type="button" data-view="models" aria-pressed="true">Models</button>
         <button type="button" data-view="folders" aria-pressed="false">Folders</button>
         <button type="button" data-view="list" aria-pressed="false">List</button>
+        <button type="button" data-view="dupes" aria-pressed="false" title="Duplicate review"><span class="long">Duplicates</span><span class="short">Dupes</span></button>
       </div>
       <select id="family" class="tool-btn" aria-label="Printer">
         <option value="">All printers</option>
@@ -59,6 +60,7 @@
   <nav id="crumbs" class="crumbs" aria-label="Folder path" hidden></nav>
   <p id="summary" class="summary muted"></p>
   <ul id="tree" class="tree" hidden></ul>
+  <section id="dupes" class="dupes" hidden></section>
   <section id="results" class="grid"></section>
   <div id="more" class="more" hidden><button type="button" id="moreBtn" class="btn">Show more</button></div>
   <div id="empty" class="empty-state" hidden><h2 id="emptyTitle"></h2><p id="emptyText" class="muted"></p></div>
@@ -147,6 +149,14 @@
 <dialog class="sheet wide" id="cmpDlg" aria-labelledby="cmpTitle">
   <div class="sheet-head"><h2 id="cmpTitle">Compare AI models</h2><button type="button" class="icon-btn" data-close aria-label="Close">✕</button></div>
   <div class="sheet-body" id="cmpBody"></div>
+</dialog>
+
+<dialog class="lightbox" id="lightbox" aria-label="Picture">
+  <img alt="">
+  <button type="button" class="lb-nav lb-prev" aria-label="Previous picture">‹</button>
+  <button type="button" class="lb-nav lb-next" aria-label="Next picture">›</button>
+  <button type="button" class="lb-close" aria-label="Close">✕</button>
+  <span class="lb-label"></span>
 </dialog>
 
 <div id="toast" class="toast" role="status" hidden></div>

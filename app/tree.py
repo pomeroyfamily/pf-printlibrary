@@ -8,7 +8,7 @@ from __future__ import annotations
 import os
 
 from .db import Database
-from .search import MODEL_EXTS, file_dict
+from .search import MODEL_SQL, file_dict
 
 
 def _rel(root: str, path: str) -> str | None:
@@ -23,7 +23,7 @@ def _rel(root: str, path: str) -> str | None:
 def folder(db: Database, path: str = "") -> dict:
     """path = server path of a folder ('' = the top: every scan folder)."""
     show_other = bool(db.get_settings().get("show_other_files"))
-    ext_sql = "" if show_other else f"AND ext IN ({','.join(repr(e) for e in MODEL_EXTS)})"
+    ext_sql = "" if show_other else f"AND {MODEL_SQL}"
     counts = db.query(f"SELECT root, folder, count(*) AS n FROM files WHERE status='ok' {ext_sql} "
                       "GROUP BY root, folder")
     roots = sorted({r["root"] for r in counts} | set(db.get_settings().get("scan_roots") or []))

@@ -73,6 +73,10 @@ function launch(action, f, slicer) {
   if (!p) { toast("This file isn't in a mapped drive (PL_PATHS)."); return; }
   window.location.href = helperLink(action, p, slicer);
 }
+async function copyText(t) {
+  try { await navigator.clipboard.writeText(t); toast("Path copied"); }
+  catch { prompt("Copy the path:", t); }
+}
 async function copyPath(f) {
   const p = myPath(f.pc_path) || f.path;
   try { await navigator.clipboard.writeText(p); toast("Path copied"); }
@@ -128,12 +132,12 @@ function viewer(cls, opts = {}) {
   const show = () => {
     const has = list.length > 0;
     img.hidden = !has; none.hidden = has;
-    if (has) img.src = `api/thumbs/${list[i].thumb}`;
+    if (has) img.src = list[i].src || `api/thumbs/${list[i].thumb}`;
     const multi = list.length > 1;
     prev.hidden = next.hidden = label.hidden = !multi;
     const it = list[i] || {};
     const what = it.kind === "photo" ? `Photo ${it.n}` : it.kind === "render" ? "Preview"
-      : it.kind === "part" ? "Part" : `Plate ${it.n}`;
+      : it.kind === "part" ? "Part" : it.kind === "picture" ? "Picture" : `Plate ${it.n}`;
     label.textContent = multi ? `${what} · ${i + 1}/${list.length}` : "";
   };
   const step = (d, e) => { if (e) { e.stopPropagation(); e.preventDefault(); } if (list.length > 1) { i = (i + d + list.length) % list.length; show(); } };
@@ -148,7 +152,13 @@ function viewer(cls, opts = {}) {
     if (Math.abs(dx) > 40 && list.length > 1) { step(dx < 0 ? 1 : -1); box.dataset.swiped = "1"; setTimeout(() => delete box.dataset.swiped, 300); }
   });
   box.addEventListener("click", (e) => { if (box.dataset.swiped) { e.stopPropagation(); e.preventDefault(); } }, true);
-  box.set = (images) => { list = images || []; i = 0; show(); };
+  box.set = (images, at = 0) => { list = images || []; i = Math.min(at, Math.max(0, list.length - 1)); show(); };
+  box.items = () => list;
+  box.index = () => i;
+  if (opts.zoom) {          // click the picture: full-size view
+    img.classList.add("zoomable");
+    img.addEventListener("click", (e) => { if (!box.dataset.swiped && list.length) { e.stopPropagation(); lightbox(list, i); } });
+  }
   return box;
 }
 function plateImages(f) {
@@ -205,6 +215,126 @@ function aiFacts(a) {
   if (a.mature) bits.push(el("span", { class: "chip warn", text: "Mature" }));
   return bits.length ? el("div", { class: "chips facts" }, bits) : null;
 }
+// ---------- full-size pictures ----------
+function lightbox(list, start = 0) {
+  const d = $("lightbox");
+  let i = start;
+  const img = d.querySelector("img"), label = d.querySelector(".lb-label");
+  const show = () => {
+    const it = list[i];
+    img.src = it.full || it.src || `api/thumbs/${it.thumb}`;
+    label.textContent = `${it.name || (it.kind === "photo" ? `Photo ${it.n}` : it.kind === "render" ? "Preview" : `Plate ${it.n}`)}${list.length > 1 ? ` · ${i + 1}/${list.length}` : ""}`;
+    for (const b of d.querySelectorAll(".lb-nav")) b.hidden = list.length < 2;
+  };
+  d.onkeydown = (e) => {
+    if (e.key === "ArrowLeft") { i = (i - 1 + list.length) % list.length; show(); }
+    if (e.key === "ArrowRight") { i = (i + 1) % list.length; show(); }
+  };
+  d.querySelector(".lb-prev").onclick = () => { i = (i - 1 + list.length) % list.length; show(); };
+  d.querySelector(".lb-next").onclick = () => { i = (i + 1) % list.length; show(); };
+  d.querySelector(".lb-close").onclick = () => d.close();
+  d.onclick = (e) => { if (e.target === d) d.close(); };
+  show();
+  d.showModal();
+}
+
+// ---------- files that come with a model (pictures, PDFs, readmes, videos in its folder) ----------
+async function loadCompanions(g) {
+  const f = g.files[0];
+  if (!f) return [];
+  try { return (await api(`api/files/${f.id}/companions`)).items; } catch { return []; }
+}
+const compUrl = (it, view = "file") => `api/companion?${new URLSearchParams({ path: it.path, view })}`;
+function companionPictures(items) {
+  return items.filter((it) => it.kind === "image").map((it) => ({ kind: "picture", name: it.name, src: compUrl(it, "thumb"), full: compUrl(it) }));
+}
+function companionsSection(items, onPicture) {
+  if (!items.length) return null;
+  const pics = items.filter((it) => it.kind === "image");
+  const docs = items.filter((it) => it.kind !== "image");
+  const icon = { pdf: "PDF", text: "TXT", video: "VID" };
+  const rows = docs.map((it) => {
+    const extra = el("div", { class: "comp-extra", hidden: true });
+    let open = false;
+    const toggle = async () => {
+      open = !open; extra.hidden = !open; btn.textContent = open ? "Hide" : it.kind === "video" ? "Play" : "Show";
+      if (open && !extra.childNodes.length) {
+        if (it.kind === "text") {
+          try { const r = await api(compUrl(it, "text")); extra.append(el("pre", { class: "comp-text", text: r.text })); }
+          catch (e) { extra.append(el("p", { class: "muted small", text: e.message })); }
+        } else if (it.kind === "video") {
+          extra.append(el("video", { src: compUrl(it), controls: true, preload: "metadata", class: "comp-video" }));
+        }
+      }
+      if (!open) for (const v of extra.querySelectorAll("video")) v.pause();
+    };
+    const btn = it.kind === "pdf"
+      ? el("a", { class: "btn sm", href: compUrl(it), target: "_blank", rel: "noopener", text: "Open" })
+      : el("button", { type: "button", class: "btn sm", text: it.kind === "video" ? "Play" : "Show", onclick: toggle });
+    return el("li", { class: "comp-row" },
+      el("div", { class: "comp-line" },
+        el("span", { class: `ext e${it.kind}`, text: icon[it.kind] }),
+        el("span", { class: "comp-name", text: it.name, title: it.name }),
+        el("span", { class: "muted small", text: fmtSize(it.size) }), btn),
+      extra);
+  });
+  return el("section", { class: "sec companions" },
+    el("h3", { text: "With this model" }),
+    pics.length ? el("div", { class: "comp-pics" }, pics.map((it, k) => el("button", { type: "button", class: "comp-pic", title: it.name,
+      onclick: () => onPicture(k) }, el("img", { src: compUrl(it, "thumb"), alt: it.name, loading: "lazy" })))) : null,
+    rows.length ? el("ul", { class: "comp-list" }, rows) : null);
+}
+
+// ---------- inside a ZIP ----------
+async function zipSection(f, onModel) {
+  let r;
+  try { r = await api(`api/files/${f.id}/zip`); } catch (e) { return { el: el("section", { class: "sec" }, el("p", { class: "muted small", text: e.message })) }; }
+  const url = (m, view = "file") => `api/files/${f.id}/zip/file?${new URLSearchParams({ name: m.name, view })}`;
+  const models = r.members.filter((m) => m.kind === "model");
+  const pics = r.members.filter((m) => m.kind === "image");
+  const rest = r.members.filter((m) => m.kind !== "model" && m.kind !== "image");
+  const badge = (m) => el("span", { class: `ext e${m.ext}`, text: (m.ext || "?").toUpperCase().slice(0, 4) });
+  const short = (n) => n.split("/").pop();
+  const folderOf = (n) => n.includes("/") ? n.slice(0, n.lastIndexOf("/")) : "";
+  let picked = null;
+  const modelRows = models.map((m) => {
+    const li = el("li", { class: "comp-row zip-model" },
+      el("div", { class: "comp-line" }, badge(m),
+        el("span", { class: "comp-name", title: m.name }, short(m.name), folderOf(m.name) ? el("span", { class: "muted small", text: `  ${folderOf(m.name)}` }) : null),
+        el("span", { class: "muted small", text: fmtSize(m.size) }),
+        el("button", { type: "button", class: "btn sm", text: "3D", title: "Show this model in 3D",
+          onclick: () => { mark(li); onModel(m.name, true); } }),
+        el("a", { class: "btn sm ghost", href: url(m, "download"), text: "Download", title: "Save this file from the ZIP" })));
+    return li;
+  });
+  const mark = (li) => { if (picked) picked.classList.remove("selected"); picked = li; li.classList.add("selected"); };
+  if (modelRows[0]) mark(modelRows[0]);
+  const lbList = pics.map((m) => ({ kind: "picture", name: short(m.name), src: url(m, "thumb"), full: url(m) }));
+  const restRows = rest.map((m) => {
+    const extra = el("div", { class: "comp-extra", hidden: true });
+    let open = false;
+    const btn = m.kind === "pdf" ? el("a", { class: "btn sm", href: url(m), target: "_blank", rel: "noopener", text: "Open" })
+      : m.kind === "text" ? el("button", { type: "button", class: "btn sm", text: "Show", onclick: async () => {
+          open = !open; extra.hidden = !open; btn.textContent = open ? "Hide" : "Show";
+          if (open && !extra.childNodes.length) {
+            try { const t = await api(url(m, "text")); extra.append(el("pre", { class: "comp-text", text: t.text })); }
+            catch (e) { extra.append(el("p", { class: "muted small", text: e.message })); }
+          }
+        } })
+      : el("a", { class: "btn sm ghost", href: url(m, "download"), text: "Download" });
+    return el("li", { class: "comp-row" }, el("div", { class: "comp-line" }, badge(m),
+      el("span", { class: "comp-name", text: m.name, title: m.name }), el("span", { class: "muted small", text: fmtSize(m.size) }), btn), extra);
+  });
+  const sec = el("section", { class: "sec zip-inside" },
+    el("h3", { text: `Inside this ZIP · ${r.members.length} file${r.members.length === 1 ? "" : "s"}` }),
+    models.length ? el("ul", { class: "comp-list" }, modelRows) : el("p", { class: "muted small", text: "No 3D models inside." }),
+    pics.length ? el("div", { class: "comp-pics" }, pics.map((m, k) => el("button", { type: "button", class: "comp-pic", title: m.name,
+      onclick: () => lightbox(lbList, k) }, el("img", { src: url(m, "thumb"), alt: short(m.name), loading: "lazy" })))) : null,
+    restRows.length ? el("ul", { class: "comp-list" }, restRows) : null,
+    !r.indexed ? el("p", { class: "muted small", text: "Still reading this ZIP in the background: its picture and search words come shortly." }) : null);
+  return { el: sec, firstModel: models[0] ? models[0].name : null };
+}
+
 // ---------- 3D view (one WebGL viewer, reused; three.js loads on first use) ----------
 const VIEW3D_EXTS = ["stl", "obj", "3mf"];
 let V3 = null;
@@ -231,14 +361,14 @@ function make3dPanel() {
     viewBtn("top", "Top"), smoothBtn, wireBtn, fullBtn);
   const wrap = el("div", { class: "cover big v3d" }, plates, bar, status);
   const info = el("div", { class: "v3d-info" });
-  let wire = false, ctl = null, file = null;
+  let wire = false, ctl = null, file = null, member = null;
   wireBtn.addEventListener("click", () => { wire = !wire; wireBtn.setAttribute("aria-pressed", String(wire)); V3 && V3.api.wireframe(wire); });
   smoothBtn.addEventListener("click", () => { if (!V3) return; V3.api.setSmooth(!V3.api.isSmooth()); smoothBtn.setAttribute("aria-pressed", String(V3.api.isSmooth())); });
   fullBtn.addEventListener("click", () => { wrap.classList.toggle("full"); V3 && V3.api.resize(); });
   wrap.addEventListener("keydown", (e) => { if (e.key === "Escape" && wrap.classList.contains("full")) { e.stopPropagation(); e.preventDefault(); wrap.classList.remove("full"); } });
   const say = (text, bad = false) => { status.hidden = !text; status.textContent = text || ""; status.classList.toggle("bad", bad); };
-  async function load(f, plate) {
-    file = f;
+  async function load(f, plate, mem = null) {
+    file = f; member = mem;
     if (ctl) ctl.abort();
     ctl = new AbortController();
     const mine = ctl;
@@ -250,13 +380,14 @@ function make3dPanel() {
     v.api.wireframe(wire);
     v.api.start();
     try {
-      const h = await v.api.load(`api/files/${f.id}/mesh${plate ? `?plate=${plate}` : ""}`, mine.signal);
+      const base = mem ? `api/files/${f.id}/zip/mesh?${new URLSearchParams({ name: mem })}` : `api/files/${f.id}/mesh`;
+      const h = await v.api.load(`${base}${plate ? `${mem ? "&" : "?"}plate=${plate}` : ""}`, mine.signal);
       if (mine !== ctl) return;
       say("");
       smoothBtn.setAttribute("aria-pressed", String(v.api.isSmooth()));
       plates.replaceChildren(...(h.plates.length > 1 ? h.plates.map((p) => el("button", {
         type: "button", class: "v3d-btn" + (p.n === h.plate ? " on" : ""), text: p.name || `Plate ${p.n}`,
-        onclick: () => load(file, p.n) })) : []));
+        onclick: () => load(file, p.n, member) })) : []));
       const [w, d, ht] = h.size.map((x) => (Math.round(x * 10) / 10).toString());
       const facts = [`${w} × ${d} × ${ht} mm`, `${h.volume_cm3} cm³`, `≈ ${Math.round(h.solid_pla_g)} g if printed solid in PLA`];
       if (h.sliced && (h.sliced.weight_g || h.sliced.time_s)) facts.push(`slicer: ${[h.sliced.weight_g && `${h.sliced.weight_g} g`, h.sliced.time_s && fmtTime(h.sliced.time_s)].filter(Boolean).join(", ")}`);
@@ -278,20 +409,23 @@ function showModel(g) {
   const where = el("p", { class: "where", text: folderText(g) });
   const searchFolder = el("button", { type: "button", class: "btn sm ghost", text: "Search this folder",
     onclick: () => { $("modelDlg").close(); $("q").value = g.folder.split("/").pop() || ""; runSearch(); } });
-  const v = viewer("cover big");
+  const v = viewer("cover big", { zoom: true });
   const p3 = make3dPanel();
+  let compPics = [];
   const picBtn = el("button", { type: "button", text: "Pictures" });
   const d3Btn = el("button", { type: "button", text: "3D" });
   const modeSeg = el("div", { class: "seg mode-seg", role: "group", "aria-label": "Pictures or 3D view" }, picBtn, d3Btn);
-  let selected = null, cur = null, mode3d = want3d();
+  let selected = null, cur = null, mode3d = want3d(), curMember = null, zipSec = null;
   const applyMode = () => {
-    const can = cur && VIEW3D_EXTS.includes(cur.ext) && cur.status !== "missing";
+    const isZip = cur && cur.ext === "zip";
+    const can = cur && cur.status !== "missing" && (isZip ? !!curMember : VIEW3D_EXTS.includes(cur.ext));
     const on = mode3d && can;
     d3Btn.disabled = !can;
-    d3Btn.title = can ? "Turn it around, zoom, measure" : "No 3D view for this kind of file";
+    d3Btn.title = can ? "Turn it around, zoom, measure" : isZip ? "Pick a model inside the ZIP" : "No 3D view for this kind of file";
     picBtn.setAttribute("aria-pressed", String(!on)); d3Btn.setAttribute("aria-pressed", String(on));
     v.hidden = on; p3.wrap.hidden = !on; p3.info.hidden = !on;
-    if (on) p3.load(cur); else { p3.stop(); if (V3) V3.api.stop(); }
+    pictureOf.textContent = cur ? (isZip && on && curMember ? `${cur.name} › ${curMember}` : cur.name) : "";
+    if (on) p3.load(cur, null, isZip ? curMember : null); else { p3.stop(); if (V3) V3.api.stop(); }
   };
   const setMode = (on) => { mode3d = on; try { localStorage.setItem("pl.view3d", on ? "1" : "0"); } catch {} applyMode(); };
   picBtn.addEventListener("click", () => setMode(false));
@@ -300,8 +434,19 @@ function showModel(g) {
     if (selected) selected.classList.remove("selected");
     selected = li; li.classList.add("selected");
     cur = f;
-    v.set(plateImages(f));
+    curMember = null;
+    v.set([...plateImages(f), ...compPics]);
     pictureOf.textContent = f.name;
+    if (zipSec) { zipSec.remove(); zipSec = null; }
+    if (f.ext === "zip" && f.status !== "missing") {
+      zipSection(f, (name, show3d) => { curMember = name; if (show3d) setMode(true); else applyMode(); }).then((sec) => {
+        if (cur !== f || !sec) return;
+        zipSec = sec.el;
+        if (sec.firstModel && !curMember) curMember = sec.firstModel;
+        $("modelBody").children[0].after(zipSec);
+        applyMode();
+      });
+    }
     applyMode();
   };
   const pictureOf = el("p", { class: "picture-of" });
@@ -318,6 +463,19 @@ function showModel(g) {
   const first = g.files.indexOf(defaultFile(g));
   select(g.files[first], rows[first]);
   $("modelDlg").showModal();
+  const token = (showModel.token = (showModel.token || 0) + 1);
+  loadCompanions(g).then((items) => {
+    if (token !== showModel.token || !items.length) return;
+    compPics = companionPictures(items);
+    const at = v.index();
+    v.set([...plateImages(cur), ...compPics], at);
+    const sec = companionsSection(items, (k) => {
+      if (mode3d) setMode(false);
+      v.set([...plateImages(cur), ...compPics], plateImages(cur).length + k);
+      v.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    });
+    if (sec) $("modelBody").append(sec);
+  });
 }
 // ---------- AI tags (description + tag chips; one row until "+N more") ----------
 function searchFor(text) {
@@ -742,12 +900,14 @@ function refresh() {
   $("sort").hidden = !models || !!$("q").value.trim();
   $("crumbs").hidden = VIEW !== "folders" || models;
   $("tree").hidden = VIEW !== "list" || models;
-  $("results").hidden = VIEW === "list" && !models;
+  $("dupes").hidden = VIEW !== "dupes" || models;
+  $("results").hidden = (VIEW === "list" || VIEW === "dupes") && !models;
   $("summary").hidden = false;
   if (models) { runSearch(); return; }
   page = null; updateMore();
   $("empty").hidden = true;
   if (VIEW === "folders") showFolder(folderPath);
+  else if (VIEW === "dupes") showDupes();
   else showTree();
 }
 function urlState() {
@@ -850,6 +1010,74 @@ function treeFileRow(f) {
     el("span", { class: "tname" }, el("b", { text: f.name, title: `${f.name}: details`, onclick: () => showFile(f.id) }), meta),
     acts));
 }
+// ---------- duplicate review (never deletes: points at files so you can tidy up) ----------
+const DUPE_LABELS = { bytes: "Same file", mesh: "Same mesh", scaled: "Scaled copy", folder: "Same folder", moved: "Moved", zipped: "Zipped copy" };
+let dupeFilter = "", dupeShown = 60, dupeData = null;
+async function showDupes(reload = true) {
+  urlState();
+  if (reload || !dupeData) {
+    $("summary").textContent = "Looking for duplicates…";
+    try { dupeData = await api("api/duplicates"); } catch (e) { toast(e.message); return; }
+    if (VIEW !== "dupes" || $("q").value.trim()) return;
+  }
+  const r = dupeData;
+  const all = [...r.groups, ...r.folders, ...r.moved];
+  const count = (k) => all.filter((g) => g.reason === k).length;
+  const fp = r.fingerprints || {};
+  $("summary").replaceChildren(
+    el("b", { text: `${r.totals.groups.toLocaleString()} group${r.totals.groups === 1 ? "" : "s"}` }),
+    ` · about ${fmtSize(r.totals.freeable)} in extra copies. Print Library never deletes or moves anything: open the folder or copy the path to tidy up yourself.`,
+    ...(fp.running ? [el("span", { class: "muted" }, ` Checking STL/OBJ shapes: ${fp.done.toLocaleString()} / ${fp.total.toLocaleString()}.`)] : []));
+  const chips = el("div", { class: "chips dupe-filter" },
+    [["", `All (${all.length})`], ...Object.keys(DUPE_LABELS).filter((k) => count(k)).map((k) => [k, `${DUPE_LABELS[k]} (${count(k)})`])]
+      .map(([k, label]) => el("button", { type: "button", class: "chip" + (dupeFilter === k ? " on" : ""), text: label,
+        onclick: () => { dupeFilter = k; dupeShown = 60; showDupes(false); } })));
+  const list = all.filter((g) => !dupeFilter || g.reason === dupeFilter);
+  const cards = list.slice(0, dupeShown).map((g) => dupeCard(g, r.files));
+  const more = list.length > dupeShown ? el("div", { class: "more" }, el("button", { type: "button", class: "btn",
+    text: `Show more (${(list.length - dupeShown).toLocaleString()} left)`, onclick: () => { dupeShown += 60; showDupes(false); } })) : null;
+  $("dupes").replaceChildren(chips, ...cards, ...(more ? [more] : []));
+  $("empty").hidden = all.length > 0;
+  $("emptyTitle").textContent = "No duplicates found";
+  $("emptyText").textContent = fp.running ? "Still checking STL/OBJ shapes; look again in a while." : "Nothing in the library is a copy of something else.";
+}
+function dupeCard(g, files) {
+  const head = el("div", { class: "dupe-head" },
+    el("span", { class: `chip reason r-${g.reason}`, text: g.label || DUPE_LABELS[g.reason] }),
+    g.note ? el("span", { class: "muted small", text: g.note }) : null,
+    g.freeable ? el("span", { class: "dupe-free", text: `${fmtSize(g.freeable)} in extra copies` }) : null);
+  let body;
+  if (g.reason === "folder") {
+    body = el("ul", { class: "dupe-rows" }, g.folders.map((x, k) => el("li", { class: "dupe-row folder-row" },
+      el("img", { class: "dupe-thumb", src: "static/folder.svg", alt: "" }),
+      el("div", { class: "dupe-main" }, el("div", { class: "comp-name", text: myPath(x.pc_folder) || x.folder, title: myPath(x.pc_folder) || x.folder }),
+        el("div", { class: "muted small", text: `${x.files} files · ${fmtSize(x.size)}` })),
+      k === 0 ? el("span", { class: "keep", text: "Suggested keep" }) : null,
+      LS.helper && myPath(x.pc_folder) ? el("button", { type: "button", class: "btn sm", text: "Folder",
+        onclick: () => { window.location.href = helperLink("folder", myPath(x.pc_folder)); } }) : null,
+      el("button", { type: "button", class: "btn sm ghost", text: "Copy path", onclick: () => copyText(myPath(x.pc_folder) || x.folder) }))));
+  } else if (g.reason === "moved") {
+    const was = files[g.missing], now = files[g.now];
+    body = el("p", { class: "dupe-moved" }, el("b", { text: was.name }), " was in ", el("span", { class: "mono", text: myPath(was.pc_folder) || was.folder }),
+      " and is now in ", el("span", { class: "mono", text: myPath(now.pc_folder) || now.folder }), ". The old entry stays in the catalog marked missing.");
+  } else {
+    body = el("ul", { class: "files dupe-rows" }, g.files.map((id) => {
+      const f = files[id];
+      const li = fileRow(f);
+      const pic = plateImages(f)[0];
+      li.prepend(pic ? el("img", { class: "dupe-thumb", src: `api/thumbs/${pic.thumb}`, alt: "", loading: "lazy" }) : el("span", { class: "dupe-thumb" }));
+      const extra = el("span", { class: "muted small dupe-where", text: `${myPath(f.pc_folder) || f.folder || "/"} ${f.first_seen ? ` · added ${fmtDate(f.first_seen)}` : ""}` });
+      li.querySelector(".info").append(extra);
+      if (g.scales) li.querySelector(".info").append(el("span", { class: "chip", text: `${g.scales[id]}% size` }));
+      if (g.inside && g.inside[id]) li.querySelector(".info").append(el("span", { class: "chip", text: `also in the ZIP as ${g.inside[id].split("/").pop()}` }));
+      if (g.zip === id) li.querySelector(".info").append(el("span", { class: "chip", text: "the ZIP" }));
+      if (id === g.keep) li.append(el("span", { class: "keep", text: "Suggested keep" }));
+      return li;
+    }));
+  }
+  return el("article", { class: "dupe-card" }, head, body);
+}
+
 async function showTree() {
   urlState();
   let r;
@@ -892,7 +1120,7 @@ function init() {
   if (q) $("q").value = q;
   if (sp.get("view")) VIEW = sp.get("view");
   if (sp.get("path")) folderPath = sp.get("path");
-  if (!["models", "folders", "list"].includes(VIEW)) VIEW = "models";
+  if (!["models", "folders", "list", "dupes"].includes(VIEW)) VIEW = "models";
   for (const b of $("viewSeg").querySelectorAll("button")) {
     b.setAttribute("aria-pressed", String(b.dataset.view === VIEW));
     b.addEventListener("click", () => setView(b.dataset.view, { path: b.dataset.view === "folders" ? folderPath : null }));
