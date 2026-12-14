@@ -336,3 +336,23 @@ main { padding-top: 12px; }
 
 /* Inside PrintFloor's shell: PrintFloor's header carries the title */
 .in-shell .top-title h1 { display: none; }
+
+/* ------------------------------------------------------------------ 3D view */
+.mode-seg { justify-self: center; }
+.mode-seg button:disabled { opacity: .45; cursor: not-allowed; }
+.v3d { position: relative; display: block; touch-action: none; }
+.v3d-canvas, .v3d-canvas canvas { position: absolute; inset: 0; width: 100% !important; height: 100% !important; display: block; }
+.v3d-canvas canvas { cursor: grab; }
+.v3d-canvas canvas:active { cursor: grabbing; }
+.v3d-bar { position: absolute; left: 50%; bottom: 8px; transform: translateX(-50%); display: flex; gap: 4px; z-index: 2; flex-wrap: wrap; justify-content: center; }
+.v3d-plates { position: absolute; left: 8px; top: 8px; display: flex; gap: 4px; flex-wrap: wrap; z-index: 2; max-width: calc(100% - 16px); }
+.v3d-btn { border: 1px solid var(--line); background: var(--surface); color: var(--ink); border-radius: 999px; padding: 3px 10px; font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; opacity: .92; }
+.v3d-btn:hover { border-color: var(--muted); opacity: 1; }
+.v3d-btn[aria-pressed="true"], .v3d-btn.on { background: var(--ink); color: var(--surface); border-color: var(--ink); }
+.v3d-status { position: absolute; inset: 0; display: grid; place-items: center; text-align: center; padding: 24px; font-size: 13px; font-weight: 600; color: var(--muted); z-index: 1; pointer-events: none; }
+.v3d-status.bad { color: var(--fail); }
+.v3d.full { position: fixed; inset: 0; z-index: 50; aspect-ratio: auto; border-radius: 0; background: var(--surface-2); }
+.v3d-info { display: grid; gap: 6px; font-size: 13px; text-align: center; justify-items: center; }
+.v3d-info .chip .dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; border: 1px solid var(--line); margin-right: 4px; }
+.muted.small, .small.muted { font-size: 12px; color: var(--muted); }
+.cover[hidden], .v3d[hidden], .v3d-info[hidden], .v3d-status[hidden] { display: none; }

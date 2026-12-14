@@ -11,7 +11,7 @@ from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import __version__, ai, names
+from . import __version__, ai, mesh3d, names
 from .config import Config, load_config
 from .db import DEFAULT_SETTINGS, Database
 from .guard import Guard
@@ -113,6 +113,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         for name in ("app.css", "app.js", "theme.js", "icon.svg"):
             html = html.replace(f"static/{name}\"", f"static/{name}?v={__version__}\"")
         html = html.replace("</h1>", f'</h1><!-- v{__version__} -->', 1)
+        html = html.replace("<html ", f'<html data-v="{__version__}" ', 1)
         return HTMLResponse(html, headers={"Cache-Control": "no-cache"})
 
     app.mount("/static", StaticFiles(directory=STATIC), name="static")
@@ -170,6 +171,21 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         if not r or not os.path.isfile(r["path"]):
             raise HTTPException(404, "File not found on disk")
         return FileResponse(r["path"], filename=r["name"], media_type="application/octet-stream")
+
+    @app.get("/api/files/{fid}/mesh")
+    def api_mesh(fid: int, plate: int | None = Query(None, ge=1, le=999)):
+        """Compact mesh for the 3D viewer (built once per file, cached; all plates of a 3MF at once)."""
+        r = db.one("SELECT path, ext, hash FROM files WHERE id=?", (fid,))
+        if not r or not os.path.isfile(r["path"]):
+            raise HTTPException(404, "File not found on disk")
+        if r["ext"] not in mesh3d.VIEWABLE or not r["hash"]:
+            raise HTTPException(400, "No 3D view for this kind of file")
+        try:
+            p = mesh3d.cached(cfg.data_dir / "mesh", r["hash"], r["path"], r["ext"], plate)
+        except (ValueError, OSError, KeyError) as e:
+            raise HTTPException(422, f"Couldn't read the model: {e}")
+        return FileResponse(p, media_type="application/octet-stream",
+                            headers={"Content-Encoding": "gzip", "Cache-Control": "private, max-age=86400"})
 
     @app.get("/api/thumbs/{name}")
     def api_thumb(name: str):

@@ -19,6 +19,7 @@ function el(tag, attrs = {}, ...kids) {
     if (k === "class") e.className = v;
     else if (k === "text") e.textContent = v;
     else if (k.startsWith("on")) e.addEventListener(k.slice(2), v);
+    else if (k === "style" && typeof v === "object") Object.assign(e.style, v);   // CSP blocks style attributes
     else e.setAttribute(k, v === true ? "" : v);
   }
   for (const k of kids.flat()) if (k != null) e.append(k.nodeType ? k : document.createTextNode(k));
@@ -204,23 +205,109 @@ function aiFacts(a) {
   if (a.mature) bits.push(el("span", { class: "chip warn", text: "Mature" }));
   return bits.length ? el("div", { class: "chips facts" }, bits) : null;
 }
+// ---------- 3D view (one WebGL viewer, reused; three.js loads on first use) ----------
+const VIEW3D_EXTS = ["stl", "obj", "3mf"];
+let V3 = null;
+async function viewer3d() {
+  if (V3) return V3;
+  const mod = await import(`./viewer3d.js?v=${encodeURIComponent(document.documentElement.dataset.v || "")}`);
+  const box = el("div", { class: "v3d-canvas" });
+  V3 = { box, api: mod.create(box) };
+  $("modelDlg").addEventListener("close", () => V3.api.stop());
+  return V3;
+}
+const fmtTime = (s) => { const h = Math.floor(s / 3600), m = Math.round((s % 3600) / 60); return h ? `${h}h ${m}m` : `${m}m`; };
+const want3d = () => { try { return localStorage.getItem("pl.view3d") === "1"; } catch { return false; } };
+function make3dPanel() {
+  // wrapper for the shared canvas + this panel's own controls
+  const status = el("div", { class: "v3d-status" });
+  const plates = el("div", { class: "v3d-plates" });
+  const wireBtn = el("button", { type: "button", class: "v3d-btn", text: "Wire", title: "Show the triangles", "aria-pressed": "false" });
+  const fullBtn = el("button", { type: "button", class: "v3d-btn", text: "⤢", title: "Bigger view", "aria-label": "Bigger view" });
+  const smoothBtn = el("button", { type: "button", class: "v3d-btn", text: "Smooth", title: "Smooth shading (off = flat facets)", "aria-pressed": "false" });
+  const viewBtn = (name, label) => el("button", { type: "button", class: "v3d-btn", text: label, title: `${label} view`,
+    onclick: () => V3 && V3.api.view(name) });
+  const bar = el("div", { class: "v3d-bar" }, viewBtn("iso", "3/4"), viewBtn("front", "Front"), viewBtn("right", "Side"),
+    viewBtn("top", "Top"), smoothBtn, wireBtn, fullBtn);
+  const wrap = el("div", { class: "cover big v3d" }, plates, bar, status);
+  const info = el("div", { class: "v3d-info" });
+  let wire = false, ctl = null, file = null;
+  wireBtn.addEventListener("click", () => { wire = !wire; wireBtn.setAttribute("aria-pressed", String(wire)); V3 && V3.api.wireframe(wire); });
+  smoothBtn.addEventListener("click", () => { if (!V3) return; V3.api.setSmooth(!V3.api.isSmooth()); smoothBtn.setAttribute("aria-pressed", String(V3.api.isSmooth())); });
+  fullBtn.addEventListener("click", () => { wrap.classList.toggle("full"); V3 && V3.api.resize(); });
+  wrap.addEventListener("keydown", (e) => { if (e.key === "Escape" && wrap.classList.contains("full")) { e.stopPropagation(); e.preventDefault(); wrap.classList.remove("full"); } });
+  const say = (text, bad = false) => { status.hidden = !text; status.textContent = text || ""; status.classList.toggle("bad", bad); };
+  async function load(f, plate) {
+    file = f;
+    if (ctl) ctl.abort();
+    ctl = new AbortController();
+    const mine = ctl;
+    say("Preparing the 3D view… (big files take a few seconds the first time)");
+    info.replaceChildren();
+    let v;
+    try { v = await viewer3d(); } catch (e) { say(`The 3D viewer couldn't start: ${e.message}`, true); return; }
+    if (v.box.parentNode !== wrap) wrap.prepend(v.box);
+    v.api.wireframe(wire);
+    v.api.start();
+    try {
+      const h = await v.api.load(`api/files/${f.id}/mesh${plate ? `?plate=${plate}` : ""}`, mine.signal);
+      if (mine !== ctl) return;
+      say("");
+      smoothBtn.setAttribute("aria-pressed", String(v.api.isSmooth()));
+      plates.replaceChildren(...(h.plates.length > 1 ? h.plates.map((p) => el("button", {
+        type: "button", class: "v3d-btn" + (p.n === h.plate ? " on" : ""), text: p.name || `Plate ${p.n}`,
+        onclick: () => load(file, p.n) })) : []));
+      const [w, d, ht] = h.size.map((x) => (Math.round(x * 10) / 10).toString());
+      const facts = [`${w} × ${d} × ${ht} mm`, `${h.volume_cm3} cm³`, `≈ ${Math.round(h.solid_pla_g)} g if printed solid in PLA`];
+      if (h.sliced && (h.sliced.weight_g || h.sliced.time_s)) facts.push(`slicer: ${[h.sliced.weight_g && `${h.sliced.weight_g} g`, h.sliced.time_s && fmtTime(h.sliced.time_s)].filter(Boolean).join(", ")}`);
+      info.replaceChildren(...[
+        el("p", { text: facts.join(" · ") }),
+        h.groups.length > 1 ? el("div", { class: "chips" }, h.groups.map((g) => el("span", { class: "chip" },
+          el("span", { class: "dot", style: { background: g.color } }), g.filament ? `Filament ${g.filament}` : "Unassigned"))) : null,
+        h.original_tris > h.tris ? el("p", { class: "muted small", text: `Simplified for viewing: ${(h.original_tris / 1e6).toFixed(1)}M → ${(h.tris / 1e6).toFixed(1)}M triangles. Sizes and volume are from the full model.` }) : null].filter(Boolean));
+    } catch (e) {
+      if (e.name === "AbortError") return;
+      say(e.message || "Couldn't show this model in 3D", true);
+      if (V3) V3.api.clear();
+    }
+  }
+  return { wrap, info, load, stop: () => { if (ctl) ctl.abort(); } };
+}
 function showModel(g) {
   $("modelTitle").textContent = displayTitle(g);
   const where = el("p", { class: "where", text: folderText(g) });
   const searchFolder = el("button", { type: "button", class: "btn sm ghost", text: "Search this folder",
     onclick: () => { $("modelDlg").close(); $("q").value = g.folder.split("/").pop() || ""; runSearch(); } });
   const v = viewer("cover big");
-  let selected = null;
+  const p3 = make3dPanel();
+  const picBtn = el("button", { type: "button", text: "Pictures" });
+  const d3Btn = el("button", { type: "button", text: "3D" });
+  const modeSeg = el("div", { class: "seg mode-seg", role: "group", "aria-label": "Pictures or 3D view" }, picBtn, d3Btn);
+  let selected = null, cur = null, mode3d = want3d();
+  const applyMode = () => {
+    const can = cur && VIEW3D_EXTS.includes(cur.ext) && cur.status !== "missing";
+    const on = mode3d && can;
+    d3Btn.disabled = !can;
+    d3Btn.title = can ? "Turn it around, zoom, measure" : "No 3D view for this kind of file";
+    picBtn.setAttribute("aria-pressed", String(!on)); d3Btn.setAttribute("aria-pressed", String(on));
+    v.hidden = on; p3.wrap.hidden = !on; p3.info.hidden = !on;
+    if (on) p3.load(cur); else { p3.stop(); if (V3) V3.api.stop(); }
+  };
+  const setMode = (on) => { mode3d = on; try { localStorage.setItem("pl.view3d", on ? "1" : "0"); } catch {} applyMode(); };
+  picBtn.addEventListener("click", () => setMode(false));
+  d3Btn.addEventListener("click", () => setMode(true));
   const select = (f, li) => {
     if (selected) selected.classList.remove("selected");
     selected = li; li.classList.add("selected");
+    cur = f;
     v.set(plateImages(f));
     pictureOf.textContent = f.name;
+    applyMode();
   };
   const pictureOf = el("p", { class: "picture-of" });
   const rows = g.files.map((f) => fileRow(f, select));
   $("modelBody").replaceChildren(
-    el("div", { class: "sec" }, v, pictureOf, tagsBlock(g, { editable: true }), aiFacts(g.ai)),
+    el("div", { class: "sec" }, modeSeg, v, p3.wrap, p3.info, pictureOf, tagsBlock(g, { editable: true }), aiFacts(g.ai)),
     el("div", { class: "sec" },
       where,
       g.families.length ? el("div", { class: "chips" }, g.families.map((f) => famBadge(f))) : null,
