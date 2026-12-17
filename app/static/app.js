@@ -200,12 +200,13 @@ function displayTitle(g) {
 function card(g) {
   const kind = g.files.some((f) => f.ext === "3mf") ? "3mf" : "other";
   const a = g.ai || {};
-  const c = el("article", { class: "card", "data-kind": kind, tabindex: "0", role: "button", "aria-label": `${g.title}: show files`,
-    onclick: () => showModel(g),
-    onkeydown: (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); showModel(g); } } },
+  // the whole card opens on a click; for the keyboard and screen readers its title is the button (a card that
+  // was itself a button held other buttons, the picture arrows, which screen readers can't reach)
+  const c = el("article", { class: "card", "data-kind": kind, onclick: () => showModel(g) },
     (() => { const v = viewer("cover", { lazy: true }); v.set(cardImages(g)); return v; })(),
     el("div", { class: "card-name" },
-      el("h3", { text: displayTitle(g), title: displayTitle(g) !== g.title ? `From the files: ${g.title}` : null }),
+      el("h3", { title: displayTitle(g) !== g.title ? `From the files: ${g.title}` : null },
+        el("button", { type: "button", class: "card-link", text: displayTitle(g), "aria-description": "show files" })),
       a.creator || g.designer ? el("p", { class: "by", text: `by ${a.creator || g.designer}` }) : null,
       a.description ? el("p", { class: "desc", text: a.description }) : null,
       el("p", { class: "where", title: folderText(g), text: folderText(g) }),
@@ -940,11 +941,9 @@ const countText = (f) => [f.folders ? `${f.folders} folder${f.folders > 1 ? "s" 
   `${f.files.toLocaleString()} file${f.files === 1 ? "" : "s"}`].filter(Boolean).join(" · ");
 
 function folderCard(f) {
-  return el("article", { class: "card folder-card", tabindex: "0", role: "button", "aria-label": `Open folder ${f.name}`,
-    onclick: () => showFolder(f.path),
-    onkeydown: (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); showFolder(f.path); } } },
+  return el("article", { class: "card folder-card", onclick: () => showFolder(f.path) },
     el("div", { class: "cover folder-pic" }, el("img", { src: "static/folder.svg", alt: "" })),
-    el("div", { class: "card-name" }, el("h3", { text: f.name }),
+    el("div", { class: "card-name" }, el("h3", {}, el("button", { type: "button", class: "card-link", text: f.name, "aria-description": "open folder" })),
       el("p", { class: "count", text: countText(f) })));
 }
 function fileCard(f) {
@@ -953,11 +952,9 @@ function fileCard(f) {
   const meta = [f.ext.toUpperCase()];
   if (f.ext === "3mf" && f.plates) meta.push(`${f.plates} plate${f.plates > 1 ? "s" : ""}`);
   meta.push(fmtSize(f.size));
-  return el("article", { class: "card file-card", "data-kind": f.ext === "3mf" ? "3mf" : "other", tabindex: "0", role: "button",
-    "aria-label": `${f.name}: details`, onclick: () => showFile(f.id),
-    onkeydown: (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); showFile(f.id); } } },
+  return el("article", { class: "card file-card", "data-kind": f.ext === "3mf" ? "3mf" : "other", onclick: () => showFile(f.id) },
     v,
-    el("div", { class: "card-name" }, el("h3", { text: f.name }),
+    el("div", { class: "card-name" }, el("h3", {}, el("button", { type: "button", class: "card-link", text: f.name, "aria-description": "details" })),
       f.ext === "3mf" ? el("div", { class: "chips" }, famBadge(f.printer_family, f.printer_source === "name")) : null,
       el("p", { class: "count", text: meta.join(" · ") })));
 }

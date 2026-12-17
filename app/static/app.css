@@ -424,3 +424,15 @@ main { padding-top: 12px; }
 }
 .zip-model.selected { outline: 2px solid var(--printing); outline-offset: 2px; border-radius: 8px; }
 .ext.ezip { color: var(--paused); }
+
+/* 0.5.1: a long folder path in Settings wraps instead of making the popup scroll sideways a few pixels */
+.sheet-body { grid-template-columns: minmax(0, 1fr); }
+.sheet-body .sec { min-width: 0; overflow-wrap: anywhere; }
+
+/* a card's title is its keyboard button: looks like the title, shows a focus ring */
+.card-link { all: unset; cursor: pointer; display: inline; overflow-wrap: anywhere; }
+.card-link:focus-visible { outline: 2px solid var(--violet, #6d5ef6); outline-offset: 2px; border-radius: 4px; }
+/* readable status text (WCAG AA 4.5:1) */
+.live-read { opacity: 1; color: color-mix(in srgb, var(--muted) 70%, var(--ink)); }
+.chip.r-bytes { color: color-mix(in srgb, var(--fail) 70%, var(--ink)); }
+.keep { color: color-mix(in srgb, var(--done, #2e9e5b) 60%, var(--ink)); }
