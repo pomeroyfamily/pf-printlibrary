@@ -1,0 +1,170 @@
+"""Every view, popup and menu fits the window and works: on its own and inside PrintFloor, phone to desktop, dark
+and light; keyboard and accessibility; and a big library."""
+import os
+
+import pytest
+
+from .conftest import AXE, SHORT, VIEWS, WIDTHS
+
+WHERE = ["alone", "shell"]
+
+
+@pytest.mark.parametrize("dark", [True, False], ids=["dark", "light"])
+@pytest.mark.parametrize("w,h", WIDTHS, ids=[f"{w}" for w, _ in WIDTHS])
+@pytest.mark.parametrize("where", WHERE)
+@pytest.mark.parametrize("view", VIEWS)
+def test_every_view_fits(screen, apps, view, where, w, h, dark):
+    if where == "shell" and not apps["pf"]:
+        pytest.skip("no PrintFloor checkout")
+    s = screen(w, h, dark, view, shell=where == "shell").open()
+    problems = s.check()
+    if s.shell:
+        problems += [f"(PrintFloor around it) {p}" for p in s.check(frame=s.page.main_frame)]
+        if s.page.evaluate("document.documentElement.scrollHeight > innerHeight + 1"):
+            problems.append("PrintFloor's page scrolls around the app")
+    assert problems == [] and s.errors == [], "\n".join(problems + s.errors)
+
+
+def _fits(s, el):
+    box = el.bounding_box()
+    vw, vh = s.page.viewport_size["width"], s.page.viewport_size["height"]
+    assert box["x"] >= -1 and box["x"] + box["width"] <= vw + 1, f"wider than the window: {box}"
+    assert box["y"] >= -1 and box["y"] + box["height"] <= vh + 1, f"not all on screen: {box}"
+    return s.check(el)
+
+
+@pytest.mark.parametrize("w,h", [WIDTHS[0], SHORT, WIDTHS[3]], ids=["desktop", "short", "phone"])
+@pytest.mark.parametrize("where", WHERE)
+def test_popups(screen, apps, where, w, h):
+    if where == "shell" and not apps["pf"]:
+        pytest.skip("no PrintFloor checkout")
+    s = screen(w, h, True, "models", shell=where == "shell").open()
+    problems = []
+    # a model (click its card)
+    s.press("#results > *:first-child")
+    d = s.frame.query_selector("dialog[open]")
+    assert d, "clicking a model opened nothing"
+    problems += [f"model: {p}" for p in _fits(s, d)]
+    s.frame.evaluate("() => document.querySelector('dialog[open]').close()")
+    # Settings (on its own; inside PrintFloor it's in PrintFloor's Settings menu)
+    if s.frame.is_visible("#settingsBtn"):
+        s.press("#settingsBtn")
+        d = s.frame.query_selector("dialog[open]")
+        assert d, "Settings opened nothing"
+        problems += [f"settings: {p}" for p in _fits(s, d)]
+        s.frame.evaluate("() => document.querySelector('dialog[open]').close()")
+    assert problems == [] and s.errors == [], "\n".join(problems + s.errors)
+
+
+TABBABLE = """[...document.querySelectorAll('a[href], button, input, select, textarea, [tabindex]')]
+  .filter(e => !e.disabled && e.tabIndex >= 0 && !e.closest('[hidden], dialog:not([open]), [inert]')
+     && getComputedStyle(e).visibility !== 'hidden' && e.getClientRects().length && e.offsetParent !== null
+     && e.getBoundingClientRect().width > 0 && e.getBoundingClientRect().height > 0)"""
+NAME = "(e) => (e.getAttribute('aria-label') || e.textContent || e.id || e.tagName).trim().replace(/\\\\s+/g, ' ').slice(0, 40)"
+KEY = "(e) => { const n = (" + NAME + ")(e); return n + '#' + TAB.filter(x => (" + NAME + ")(x) === n).indexOf(e); }"
+FOCUS_INFO = """() => {
+  const TAB = """ + TABBABLE + """; const key = """ + KEY + """;
+  const e = document.activeElement;
+  if (!e || e === document.body) return null;
+  const r = e.getBoundingClientRect(), cs = getComputedStyle(e);
+  const ring = (cs.outlineStyle !== 'none' && parseFloat(cs.outlineWidth) > 0) || (cs.boxShadow && cs.boxShadow !== 'none');
+  return {key: key(e), name: key(e).split('#')[0], region: e.closest('.top, header') ? 0 : 1, ring,
+          visible: r.width > 0 && r.height > 0 && r.bottom > 0 && r.top < innerHeight && r.right > 0 && r.left < innerWidth};
+}"""
+REACHABLE = "() => { const TAB = " + TABBABLE + "; const key = " + KEY + "; return TAB.map(key); }"
+FIRST = "() => { const TAB = " + TABBABLE + "; const key = " + KEY + "; return TAB.slice(0, 2).map(key); }"
+POS = ("() => { const TAB = " + TABBABLE + "; const key = " + KEY + "; return Object.fromEntries(TAB.map(e => "
+       "{ const r = e.getBoundingClientRect(); return [key(e), [r.top, r.left, r.height]]; })); }")
+
+
+@pytest.mark.parametrize("w,h", [WIDTHS[0], WIDTHS[3]], ids=["desktop", "phone"])
+def test_tab_order(screen, w, h):
+    problems = []
+    for view in VIEWS:
+        s = screen(w, h, True, view).open()
+        seen, order = set(), []
+        for _ in range(1500):
+            s.page.keyboard.press("Tab")
+            f = s.frame.evaluate(FOCUS_INFO)
+            if f is None:
+                continue
+            if f["key"] in seen or (order and order[-1]["region"] > 0 and f["region"] == 0 and f["key"] in s.frame.evaluate(FIRST)):
+                break
+            seen.add(f["key"])
+            order.append(f)
+        pos = s.frame.evaluate(POS)
+        prev = None
+        for f in order:
+            if not f["visible"]:
+                problems.append(f"{view}: focused but off screen / hidden: {f['name']}")
+            if not f["ring"]:
+                problems.append(f"{view}: no visible focus ring: {f['name']}")
+            if prev and f["region"] == 0 and prev["region"] == 0 and f["key"] in pos and prev["key"] in pos:
+                (y, x, hh), (py, px, ph) = pos[f["key"]], pos[prev["key"]]
+                same_row = abs((y + hh / 2) - (py + ph / 2)) < max(hh, ph) / 2
+                if (same_row and x < px - 2) or (not same_row and y < py - 2):
+                    problems.append(f"{view}: top bar out of reading order: {prev['name']} → {f['name']}")
+            if prev and prev["region"] > 0 and f["region"] == 0:
+                problems.append(f"{view}: went back up to the top bar: {prev['name']} → {f['name']}")
+            prev = f
+        for _ in range(len(order) + 20):
+            s.page.keyboard.press("Shift+Tab")
+            f = s.frame.evaluate(FOCUS_INFO)
+            if f:
+                seen.add(f["key"])
+        problems += [f"{view}: can't be reached with Tab: {k}" for k in s.frame.evaluate(REACHABLE) if k not in seen][:5]
+        s.close()
+    assert problems == [], "\n".join(dict.fromkeys(problems))
+
+
+def test_model_popup_keyboard(screen):
+    s = screen(1440, 900).open()
+    s.frame.focus("#results > *:first-child .card-link")             # the card's title is its keyboard button
+    s.page.keyboard.press("Enter")
+    s.page.wait_for_timeout(500)
+    assert s.frame.query_selector("dialog[open]"), "a model can't be opened from the keyboard"
+    assert s.frame.evaluate("() => !!document.activeElement.closest('dialog[open]')"), "focus didn't move into the popup"
+    s.page.keyboard.press("Escape")
+    s.page.wait_for_timeout(300)
+    assert not s.frame.query_selector("dialog[open]"), "Esc didn't close it"
+    assert s.frame.evaluate("() => document.activeElement && document.activeElement !== document.body"), \
+        "focus was lost after closing"
+
+
+@pytest.mark.skipif(not os.path.exists(AXE) and not os.environ.get("CI"), reason="axe-core not installed (npm i axe-core)")
+@pytest.mark.parametrize("dark", [True, False], ids=["dark", "light"])
+def test_accessibility_check(screen, dark):
+    problems = []
+    for view in VIEWS:
+        s = screen(1440, 900, dark, view, axe=True).open()
+        s.page.add_script_tag(path=AXE)
+        res = s.page.evaluate("""async () => (await axe.run(document, {resultTypes: ['violations']})).violations
+            .filter(v => ['serious', 'critical'].includes(v.impact))
+            .map(v => v.id + ': ' + v.help + ' — ' + v.nodes.slice(0, 3).map(n => n.target.join(' ')).join(' | '))""")
+        problems += [f"{view}: {r}" for r in res]
+        s.close()
+    assert problems == [], "\n".join(problems)
+
+
+LONG_TASKS = """() => new Promise(done => {
+  const slow = [];
+  new PerformanceObserver(l => l.getEntries().forEach(e => slow.push(Math.round(e.duration)))).observe({type: 'longtask', buffered: true});
+  setTimeout(() => done(slow), 2500);
+})"""
+
+
+@pytest.mark.parametrize("w,h", [WIDTHS[0], WIDTHS[1], WIDTHS[3]], ids=["desktop", "laptop", "phone"])
+def test_big_library_fits_and_stays_quick(screen, big_apps, w, h):
+    problems = []
+    for view in VIEWS:
+        s = screen(w, h, True, view, at=big_apps).open()
+        problems += [f"{view}: {p}" for p in s.check()]
+        if s.frame.is_visible("#moreBtn"):
+            s.press("#moreBtn")
+            problems += [f"{view} (more): {p}" for p in s.check()]
+        slow = s.frame.evaluate(LONG_TASKS)
+        if max(slow, default=0) > 500:
+            problems.append(f"{view}: froze for {max(slow)} ms")
+        problems += s.errors
+        s.close()
+    assert problems == [], "\n".join(problems)

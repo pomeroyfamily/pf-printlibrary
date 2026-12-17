@@ -19,3 +19,19 @@ jobs:
           python-version: ${{ matrix.python }}
       - run: pip install -r requirements-dev.txt
       - run: python -m pytest -q
+  ui:
+    # Screen tests: every view, popup and menu in a real browser, on its own and inside PrintFloor (tests/ui)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7
+        with:
+          repository: pomeroyfamily/pf-printfloor     # public: the shell around PrintLibrary
+          path: pf-printfloor
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7
+        with:
+          python-version: "3.13"
+      - run: pip install -r requirements-dev.txt -r pf-printfloor/requirements.txt playwright==1.63.0
+      - run: python -m playwright install --with-deps chromium
+      - run: npm install --no-save axe-core@4.14.1
+      - run: PL_UI_TESTS=1 PL_UI_PF=pf-printfloor python -m pytest tests/ui -q -rs
