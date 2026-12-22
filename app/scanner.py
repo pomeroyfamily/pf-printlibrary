@@ -15,11 +15,13 @@ import threading
 import time
 import multiprocessing
 from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, wait
+from concurrent.futures.process import BrokenProcessPool
 from dataclasses import dataclass
 from pathlib import Path
 
 from . import dupes, names, zips
 from .db import Database
+from .onejob import OneJob, ReaderCrashed
 from .render import read_obj, read_stl, render
 from .threemf import make_thumb, read_3mf
 
@@ -57,6 +59,7 @@ class Processed:
     thumbs: list | None = None
     geom: dict | None = None          # STL/OBJ shape fingerprint (duplicate review)
     error: str | None = None
+    note: str | None = None           # cataloged, but reading what's inside crashed: kept with the file
 
 
 # ---------------------------------------------------------------------------------------------------------
@@ -130,6 +133,10 @@ def process_file(f: Found, thumbs_dir: Path) -> Processed:
     except Exception as e:  # a broken file must not stop the scan
         res.error = f"{type(e).__name__}: {e}"
     return res
+
+
+def hash_only(f: Found) -> Processed:
+    return Processed(f, hash=f.known_hash or file_hash(f.path))
 
 
 class Scanner:
@@ -259,7 +266,8 @@ class Scanner:
             return
         # spawn (not fork): the web server has threads running, and forking a threaded process is unsafe
         ctx = multiprocessing.get_context("spawn")
-        with ProcessPoolExecutor(max_workers=self.workers, mp_context=ctx, initializer=_worker_init) as pool:
+        pool = ProcessPoolExecutor(max_workers=self.workers, mp_context=ctx, initializer=_worker_init)
+        try:
             pending: dict = {}
             it = iter(todo)
             while True:
@@ -271,19 +279,54 @@ class Scanner:
                 if not pending:
                     break
                 done, _ = wait(pending, return_when=FIRST_COMPLETED)
+                suspects: list[Found] = []
                 for fut in done:
                     f = pending.pop(fut)
                     self.progress["current"] = f.path
                     try:
                         res = fut.result()
-                    except Exception as e:  # worker died (e.g. out of memory on a huge mesh)
+                    except BrokenProcessPool:  # a worker died: any of the files being read could be why
+                        suspects.append(f)
+                        continue
+                    except Exception as e:
                         res = Processed(f, error=f"{type(e).__name__}: {e}")
                     if not self._stop.is_set():
                         self._save(res, is_new=f.path not in known)
+                if suspects:
+                    # the pool is unusable now: read what it was busy with one by one, then carry on with a new one
+                    suspects += pending.values()
+                    pending.clear()
+                    pool.shutdown(wait=False, cancel_futures=True)
+                    self._read_alone(suspects, known)
+                    pool = ProcessPoolExecutor(max_workers=self.workers, mp_context=ctx, initializer=_worker_init)
                 if self._stop.is_set():
                     for fut in pending:
                         fut.cancel()
                     break
+        finally:
+            pool.shutdown(wait=True, cancel_futures=True)
+
+    def _read_alone(self, files: list[Found], known: dict) -> None:
+        """One file at a time, so a crash names its file. That file is still cataloged (name, folder, exact copies),
+        without what's inside it, and isn't read again until it changes."""
+        with OneJob(_worker_init) as one:
+            for f in files:
+                if self._stop.is_set():
+                    return
+                self.progress["current"] = f.path
+                try:
+                    res = one.run(process_file, f, self.thumbs_dir)
+                except ReaderCrashed as e:
+                    log.warning("%s: %s", f.path, e)
+                    try:
+                        res = one.run(hash_only, f)
+                        res.note = f"Cataloged by name only: {e}"
+                    except Exception as e2:
+                        res = Processed(f, error=f"{type(e2).__name__}: {e2}")
+                except Exception as e:
+                    res = Processed(f, error=f"{type(e).__name__}: {e}")
+                if not self._stop.is_set():
+                    self._save(res, is_new=f.path not in known)
 
     def _touch(self, paths: list[str], when: float) -> None:
         if not paths:
@@ -316,7 +359,7 @@ class Scanner:
             title=m.get("title"), plates=m.get("plates"),
             colors=json.dumps(m.get("colors") or []), source_files=json.dumps(m.get("source_files") or []),
             process=m.get("process"), thumb=r.thumb, thumbs=json.dumps(r.thumbs or []), meta_ver=META_VERSION,
-            status="error" if r.error else "ok", error=r.error, now=now,
+            status="error" if r.error else "ok", error=r.error or r.note, now=now,
         )
         with self.db.transaction():
             self.db.execute("""
