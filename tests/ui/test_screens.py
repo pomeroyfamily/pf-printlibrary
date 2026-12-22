@@ -160,7 +160,16 @@ def test_big_library_fits_and_stays_quick(screen, big_apps, w, h):
         s = screen(w, h, True, view, at=big_apps).open()
         problems += [f"{view}: {p}" for p in s.check()]
         if s.frame.is_visible("#moreBtn"):
-            s.press("#moreBtn")
+            # scrolling near it loads the next models by itself, and it goes away once there are no more
+            shown = "document.querySelectorAll('#results > *').length"
+            before = s.frame.evaluate(shown)
+            for _ in range(60):
+                s.frame.evaluate("document.getElementById('more').scrollIntoView({block: 'center'})")
+                s.page.wait_for_timeout(250)
+                if s.frame.evaluate(shown) > before or not s.frame.is_visible("#moreBtn"):
+                    break
+            else:
+                problems.append(f"{view}: scrolling to the end loaded nothing more")
             problems += [f"{view} (more): {p}" for p in s.check()]
         slow = s.frame.evaluate(LONG_TASKS)
         if max(slow, default=0) > 500:

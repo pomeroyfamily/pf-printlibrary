@@ -81,7 +81,7 @@ def _start(tmp_path_factory, many=False):
     _api(pl_url, "POST", "/api/scan")
     for _ in range(600):
         st = _api(pl_url, "GET", "/api/status")
-        if not st.get("running") and not (st.get("scan") or {}).get("running"):
+        if not st["progress"].get("running"):
             break
         time.sleep(0.2)
     procs = [pl]
