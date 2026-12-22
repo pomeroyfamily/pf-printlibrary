@@ -18,12 +18,11 @@ import tempfile
 import threading
 import time
 import zipfile
-from concurrent.futures import ProcessPoolExecutor
-from multiprocessing import get_context
 from pathlib import Path
 
 from . import names
 from .db import Database
+from .onejob import OneJob
 
 log = logging.getLogger("printlibrary.zips")
 
@@ -197,7 +196,9 @@ class ZipIndexer:
     def todo(self) -> list[tuple[str, str]]:
         return [(r["hash"], r["path"]) for r in self.db.query(
             "SELECT hash, min(path) AS path FROM files WHERE status='ok' AND ext='zip' AND hash IS NOT NULL "
-            "AND hash NOT IN (SELECT zip_hash FROM zip_index) GROUP BY hash")]
+            "AND hash NOT IN (SELECT zip_hash FROM zip_index WHERE COALESCE(error, '') NOT LIKE 'BrokenProcessPool%' "
+            # before 0.6.1 one ZIP that crashed or stalled its reader failed all the ones after it: read those again
+            "AND COALESCE(error, '') NOT LIKE 'TimeoutError%') GROUP BY hash")]
 
     def start(self) -> None:
         with self._lock:
@@ -221,12 +222,12 @@ class ZipIndexer:
             return
         sizes = [r["size"] for r in self.db.query("SELECT DISTINCT size FROM files WHERE status='ok' AND ext != 'zip'")]
         try:
-            with ProcessPoolExecutor(max_workers=1, mp_context=get_context("spawn"), initializer=_nice) as pool:
+            with OneJob(_nice) as one:
                 for h, p in work:
                     if self._stop.is_set():
                         break
                     try:
-                        res = pool.submit(read_zip, p, str(self.thumbs_dir), str(self.tmp_dir), sizes).result(timeout=1800)
+                        res = one.run(read_zip, p, str(self.thumbs_dir), str(self.tmp_dir), sizes, timeout=1800)
                     except Exception as e:
                         res = {"members": [], "thumbs": [], "error": f"{type(e).__name__}: {e}"}
                     self._save(h, res)

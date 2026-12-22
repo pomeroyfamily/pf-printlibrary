@@ -643,7 +643,7 @@ async function showFile(id) {
   add("Saved by", f.application ? `${f.application} (as recorded in the file)` : null);
   add("Size", fmtSize(f.size));
   add("Modified", fmtDate(f.mtime));
-  add("Status", f.status === "ok" ? null : f.status + (f.error ? `: ${f.error}` : ""));
+  add("Status", f.status === "ok" ? f.error : f.status + (f.error ? `: ${f.error}` : ""));
 
   const acts = el("div", { class: "row-actions" });
   if (LS.helper && f.status !== "missing") {

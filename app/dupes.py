@@ -16,13 +16,11 @@ import logging
 import os
 import re
 import threading
-import time
-from concurrent.futures import ProcessPoolExecutor
-from multiprocessing import get_context
 
 import numpy as np
 
 from .db import Database
+from .onejob import OneJob
 
 log = logging.getLogger("printlibrary.dupes")
 
@@ -94,7 +92,8 @@ class Fingerprinter:
     def todo(self) -> list[tuple[str, str]]:
         return [(r["hash"], r["path"]) for r in self.db.query(
             "SELECT hash, min(path) AS path FROM files WHERE status='ok' AND ext IN ('stl','obj') AND hash IS NOT NULL "
-            "AND hash NOT IN (SELECT hash FROM geom) GROUP BY hash")]
+            "AND hash NOT IN (SELECT hash FROM geom WHERE COALESCE(error, '') NOT LIKE 'BrokenProcessPool%' "
+            "AND COALESCE(error, '') NOT LIKE 'TimeoutError%') GROUP BY hash")]      # see ZipIndexer.todo
 
     def start(self) -> None:
         with self._lock:
@@ -117,12 +116,12 @@ class Fingerprinter:
         if not work:
             return
         try:
-            with ProcessPoolExecutor(max_workers=1, mp_context=get_context("spawn"), initializer=_nice) as pool:
+            with OneJob(_nice) as one:
                 for (h, p) in work:
                     if self._stop.is_set():
                         break
                     try:
-                        fp = pool.submit(_fp_job, p).result(timeout=600)
+                        fp = one.run(_fp_job, p, timeout=600)
                     except Exception as e:
                         fp = {"error": f"{type(e).__name__}: {e}"}
                     save(self.db, h, fp)
