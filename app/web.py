@@ -136,7 +136,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
     def index():
         # stamp the version on our own files so browsers fetch new ones after an update
         html = (STATIC / "index.html").read_text(encoding="utf-8")
-        for name in ("app.css", "app.js", "theme.js", "icon.svg"):
+        for name in ("app.css", "theme.css", "look-b.css", "pf-ui.css", "pf-ui.js", "app.js", "theme.js", "icon.svg"):
             html = html.replace(f"static/{name}\"", f"static/{name}?v={__version__}\"")
         html = html.replace("</h1>", f'</h1><!-- v{__version__} -->', 1)
         html = html.replace("<html ", f'<html data-v="{__version__}" ', 1)
