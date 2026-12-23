@@ -271,15 +271,19 @@ class Scanner:
             pending: dict = {}
             it = iter(todo)
             while True:
+                suspects: list[Found] = []
                 while not self._stop.is_set() and len(pending) < self.workers * 2:
                     f = next(it, None)
                     if f is None:
                         break
-                    pending[pool.submit(process_file, f, self.thumbs_dir)] = f
-                if not pending:
+                    try:
+                        pending[pool.submit(process_file, f, self.thumbs_dir)] = f
+                    except BrokenProcessPool:  # a worker died since the last wait: this file wasn't started (0.7.0)
+                        suspects.append(f)
+                        break
+                if not pending and not suspects:
                     break
-                done, _ = wait(pending, return_when=FIRST_COMPLETED)
-                suspects: list[Found] = []
+                done = wait(pending, return_when=FIRST_COMPLETED).done if pending else set()
                 for fut in done:
                     f = pending.pop(fut)
                     self.progress["current"] = f.path
