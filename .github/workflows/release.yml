@@ -43,7 +43,7 @@ jobs:
           docker run -d --name smoke -p 8770:8770 -v pl-smoke:/data pf-printlibrary:smoke
           for i in $(seq 1 30); do curl -fsS http://127.0.0.1:8770/api/status >/dev/null && break; sleep 1; done
           curl -fsS http://127.0.0.1:8770/api/status >/dev/null
-          curl -fsS http://127.0.0.1:8770/ | grep -q "Print Library"
+          curl -fsS http://127.0.0.1:8770/ | grep -q "PrintLibrary"
           docker exec smoke ls /data/printlibrary.db
           docker rm -f smoke
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550  # v4

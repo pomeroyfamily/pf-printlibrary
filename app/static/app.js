@@ -1,5 +1,5 @@
 "use strict";
-// Print Library page. No framework; everything is built with DOM calls (no innerHTML with data in it).
+// PrintLibrary page. No framework; everything is built with DOM calls (no innerHTML with data in it).
 
 const $ = (id) => document.getElementById(id);
 const LS = {
@@ -620,6 +620,21 @@ async function runSearch() {
   } catch (e) { toast(e.message); }
 }
 
+// PrintFloor's search sends you to one model: #/model/12?q=owl
+async function modelFromLink() {
+  const m = /^#\/model\/(\d+)(?:\?(.*))?$/.exec(location.hash);
+  if (!m) return;
+  const q = new URLSearchParams(m[2] || "").get("q") || "";
+  history.replaceState(null, "", location.pathname + location.search);
+  window.dispatchEvent(new HashChangeEvent("hashchange"));       // PrintFloor's address follows
+  document.querySelectorAll("dialog[open]").forEach((d) => d.close());
+  try {
+    const r = await api(`api/search?${new URLSearchParams({ q })}`);
+    const g = r.groups.find((x) => x.files.some((f) => f.id === Number(m[1])));
+    if (g) showModel(g); else showFile(Number(m[1]));
+  } catch (e) { toast(e.message); }
+}
+
 // ---------- file detail ----------
 async function showFile(id) {
   let f;
@@ -684,7 +699,7 @@ async function refreshStatus() {
     const btn = $("statusBtn");
     const total = Object.values(s.counts).reduce((a, b) => a + b, 0) - (s.counts.missing || 0);
     btn.classList.remove("off");
-    btn.title = `Print Library v${s.version}: scan status`;
+    btn.title = `PrintLibrary v${s.version}: scan status`;
     if (p.running) {
       $("statusText").textContent = `Scanning… ${p.seen.toLocaleString()} found, ${(p.added + p.changed).toLocaleString()} read`;
       btn.classList.add("busy");
@@ -1041,7 +1056,7 @@ async function showDupes(reload = true) {
   const fp = r.fingerprints || {};
   $("summary").replaceChildren(
     el("b", { text: `${r.totals.groups.toLocaleString()} group${r.totals.groups === 1 ? "" : "s"}` }),
-    ` · about ${fmtSize(r.totals.freeable)} in extra copies. Print Library never deletes or moves anything: open the folder or copy the path to tidy up yourself.`,
+    ` · about ${fmtSize(r.totals.freeable)} in extra copies. PrintLibrary never deletes or moves anything: open the folder or copy the path to tidy up yourself.`,
     ...(fp.running ? [el("span", { class: "muted" }, ` Checking STL/OBJ shapes: ${fp.done.toLocaleString()} / ${fp.total.toLocaleString()}.`)] : []));
   const chips = el("div", { class: "chips dupe-filter" },
     [["", `All (${all.length})`], ...Object.keys(DUPE_LABELS).filter((k) => count(k)).map((k) => [k, `${DUPE_LABELS[k]} (${count(k)})`])]
@@ -1188,6 +1203,8 @@ function init() {
 
   for (const fam of ["Bambu", "Elegoo", "Snapmaker", "Flashforge", "Anycubic"]) $("family").append(el("option", { value: fam, text: fam }));
   api("api/settings").then((s) => { SETTINGS = s; fillKinds(); syncTypeFilter(); refresh(); }).catch((e) => toast(e.message));
+  window.addEventListener("hashchange", modelFromLink);
+  modelFromLink();
   refreshStatus();
   setInterval(async () => {
     const s = await refreshStatus();

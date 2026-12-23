@@ -180,7 +180,7 @@ def test_download_and_thumb(client, library):
 
 def test_page_and_guard(client):
     r = client.get("/")
-    assert r.status_code == 200 and "Print Library" in r.text
+    assert r.status_code == 200 and "PrintLibrary" in r.text
     assert "content-security-policy" in r.headers
     from app import __version__
     assert f'src="static/app.js?v={__version__}"' in r.text and r.headers["cache-control"] == "no-cache"
@@ -314,3 +314,12 @@ def test_search_shortcuts(client, library):
     # your own shortcuts replace the list
     client.put("/api/settings", json={"search_aliases": [["TT", "Toothless"]]})
     assert not any("Hiccup" in t for t in titles("httyd"))
+
+
+def test_find_for_printfloors_search(client, library):
+    scan(client, [str(library)])
+    any_model = client.get("/api/browse").json()["groups"][0]
+    word = any_model["title"].split()[0]
+    got = client.get("/api/find", params={"q": word}).json()["items"]
+    assert got and len(got) <= 5 and all(g["kind"] == "Model" and g["to"].startswith("#/model/") for g in got)
+    assert client.get("/api/find", params={"q": "a"}).json() == {"items": []}
