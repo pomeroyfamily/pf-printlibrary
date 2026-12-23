@@ -1,4 +1,4 @@
-"""Web API + page for Print Library."""
+"""Web API + page for PrintLibrary."""
 from __future__ import annotations
 
 import hashlib
@@ -9,6 +9,7 @@ import zipfile
 import time
 from contextlib import asynccontextmanager
 from pathlib import Path
+from urllib.parse import urlencode
 
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.responses import StreamingResponse, FileResponse, HTMLResponse, PlainTextResponse
@@ -106,7 +107,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         scanner.wait(5)
         db.close()
 
-    app = FastAPI(title="Print Library", version=__version__, lifespan=lifespan, docs_url=None, redoc_url=None)
+    app = FastAPI(title="PrintLibrary", version=__version__, lifespan=lifespan, docs_url=None, redoc_url=None)
     app.state.db, app.state.scanner, app.state.cfg, app.state.tagger = db, scanner, cfg, tagger
     app.state.zipper, app.state.fingerprints = zipper, fingerprints
 
@@ -152,6 +153,15 @@ def create_app(cfg: Config | None = None) -> FastAPI:
                      kind=kind or None, offset=offset, limit=limit)
         res["groups"] = decorate(res["groups"])
         return res
+
+    @app.get("/api/find")
+    def api_find(q: str = ""):
+        """PrintFloor's search over every app: the best few models. Opening one shows it with its search (#/model/12?q=…)."""
+        if len(q.strip()) < 2:
+            return {"items": []}
+        groups = decorate(search(db, vocab, q[:100], limit=5)["groups"])
+        return {"items": [{"kind": "Model", "title": g["title"], "sub": g.get("pc_folder") or g["folder"],
+                           "to": f"#/model/{g['files'][0]['id']}?{urlencode({'q': q[:100]})}"} for g in groups]}
 
     @app.get("/api/browse")
     def api_browse(sort: str = "newest", family: str | None = None, ext: str | None = None, kind: str | None = None,

@@ -1,4 +1,4 @@
-"""Request guard, same approach as PF PrintFloor. Print Library has no login (keep it on the home network /
+"""Request guard, same approach as PF PrintFloor. PrintLibrary has no login (keep it on the home network /
 Tailscale), but other web pages you visit must not be able to drive it:
 
 * Host check: IP addresses, localhost, single-label names and *.local / *.lan / *.ts.net style names, plus
@@ -64,7 +64,7 @@ class Guard:
         host = headers.get("host", "")
         if not host_allowed(host, self.extra):
             return await self._refuse(send, 421, (
-                f"Print Library doesn't answer to the name {split_host(host)!r}. If that's your own address, "
+                f"PrintLibrary doesn't answer to the name {split_host(host)!r}. If that's your own address, "
                 f"add it to PL_ALLOWED_HOSTS in the compose file."))
         if scope["method"] not in SAFE_METHODS and self._cross_site(headers):
             return await self._refuse(send, 403, "Refused: a request from another website.")

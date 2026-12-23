@@ -1,6 +1,6 @@
-# Print Library (PL)
+# PrintLibrary (PL)
 
-Find any 3MF or STL you own, wherever it ended up. Print Library catalogs the model files on your NAS, groups the
+Find any 3MF or STL you own, wherever it ended up. PrintLibrary catalogs the model files on your NAS, groups the
 per-printer versions of each model together, and opens them in the right slicer with one click.
 
 Sibling of [PF PrintFloor](https://github.com/pomeroyfamily/pf-printfloor) and Print Queue.
@@ -47,15 +47,15 @@ The container runs as user 568 (TrueNAS `apps`); it only needs read access to th
 
 A web page can't start programs, so each Windows PC gets a tiny helper:
 
-1. In Print Library: ⚙ → *This device* → **download the helper installer**.
+1. In PrintLibrary: ⚙ → *This device* → **download the helper installer**.
 2. Right-click `Install-PrintLibraryHelper.ps1` → **Run with PowerShell**. No admin needed. It lists the slicers it
    found.
-3. Back in ⚙: tick **The Print Library helper is installed on this PC**, and make sure the names under **Slicers**
+3. Back in ⚙: tick **The PrintLibrary helper is installed on this PC**, and make sure the names under **Slicers**
    match what the installer listed (e.g. `Bambu Studio`, `ElegooSlicer`, `Snapmaker Orca`).
 4. The first click on **Open** asks to allow `printlibrary` links; tick *Always allow*.
 
 What the helper will do, and nothing else: open `.3mf .stl .obj .step .stp` files that are inside the drives
-Print Library knows about (`PL_PATHS`), with a slicer from its own list, or open Explorer at a file. Its slicer list
+PrintLibrary knows about (`PL_PATHS`), with a slicer from its own list, or open Explorer at a file. Its slicer list
 is `%LOCALAPPDATA%\PrintLibrary\config.json` (name + exe); run the installer again after installing a new slicer.
 Log: `%LOCALAPPDATA%\PrintLibrary\helper.log`. Remove: run the installer with `-Uninstall`.
 
@@ -107,7 +107,7 @@ The **Duplicates** view groups files that are the same thing and says why: *Same
 (same shape, different size), *Same folder* / *Folder copy* (a folder whose files are all in another one) and
 *Moved*, *Zipped copy* (a loose file that's also inside a ZIP) and *Unpacked ZIP* (every model in a ZIP is
 also unpacked somewhere). Each group suggests one to keep (not in a downloads/dump folder, no "(1)"/"copy" in the name, oldest).
-Print Library never deletes or moves anything; open the folder or copy the path to tidy up. STL/OBJ shape
+PrintLibrary never deletes or moves anything; open the folder or copy the path to tidy up. STL/OBJ shape
 fingerprints are taken during scans; files scanned by older versions get one in a slow background pass.
 
 ## AI tags

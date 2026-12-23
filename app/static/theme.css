@@ -1,5 +1,5 @@
-/* Print Library on the Pomeroy Family 3D design system (Violet Studio).
-   Tokens come from pf-printhub/design/pf-design.css; this file maps Print Library's own markup onto them.
+/* PrintLibrary on the Pomeroy Family 3D design system (Violet Studio).
+   Tokens come from pf-printhub/design/pf-design.css; this file maps PrintLibrary's own markup onto them.
    Loaded after app.css. */
 @font-face { font-family: "Plus Jakarta Sans"; src: url("fonts/plus-jakarta-sans-latin-wght-normal.woff2") format("woff2"); font-weight: 200 800; font-display: swap; }
 :root {

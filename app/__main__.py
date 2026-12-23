@@ -1,4 +1,4 @@
-"""python -m app  ->  Print Library on http://localhost:8770 (PL_PORT / PL_HOST to change)."""
+"""python -m app  ->  PrintLibrary on http://localhost:8770 (PL_PORT / PL_HOST to change)."""
 import logging
 import os
 

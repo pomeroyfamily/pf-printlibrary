@@ -1,4 +1,4 @@
-# Print Library (PL) - TrueNAS: Apps > Discover Apps > (three dots) Install via YAML, paste this, Save.
+# PrintLibrary (PL) - TrueNAS: Apps > Discover Apps > (three dots) Install via YAML, paste this, Save.
 # Any other Linux machine with Docker:  docker compose up -d
 # Then open http://<NAS IP>:8770, press the gear, pick the folders to scan, and press Scan now.
 services:
@@ -15,7 +15,7 @@ services:
       # PL_ALLOWED_HOSTS: "printlibrary.example.com"
     volumes:
       - printlibrary-data:/data              # the catalog + thumbnails; survives updates
-      # The dataset behind your Y: drive (SMB share media_bp), READ-ONLY - Print Library never changes your files.
+      # The dataset behind your Y: drive (SMB share media_bp), READ-ONLY - PrintLibrary never changes your files.
       - /mnt/bulkpool/media:/models:ro
     restart: unless-stopped
 

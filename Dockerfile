@@ -1,7 +1,7 @@
-# Print Library (PL) - find and organize 3MF/STL model files.
+# PrintLibrary (PL) - find and organize 3MF/STL model files.
 FROM python:3.13-slim
 
-LABEL org.opencontainers.image.title="Print Library" \
+LABEL org.opencontainers.image.title="PrintLibrary" \
       org.opencontainers.image.description="Find and organize 3MF/STL model files across the NAS and PCs" \
       org.opencontainers.image.source="https://github.com/pomeroyfamily/pf-printlibrary" \
       org.opencontainers.image.licenses="MIT"
