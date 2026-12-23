@@ -51,6 +51,23 @@ def test_scan_gets_past_files_that_crash_it(lib, monkeypatch):
     assert s.progress["status"] == "done" and s.progress["changed"] == 0
 
 
+def test_scan_gets_past_a_crash_noticed_while_handing_over_a_file(lib, monkeypatch):
+    """The worker can die between two waits; then it's submit() that says so, not a result (0.7.0)."""
+    m, db, tmp = lib
+    real, calls = scanner.ProcessPoolExecutor, []
+
+    class Pool(real):
+        def submit(self, *a, **k):
+            calls.append(1)
+            if len(calls) in (3, 5):
+                raise scanner.BrokenProcessPool("a worker died")
+            return super().submit(*a, **k)
+    monkeypatch.setattr(scanner, "ProcessPoolExecutor", Pool)
+    s = _scan(db, tmp)
+    assert s.progress["status"] == "done"
+    assert len(_status(db)) == 8 and set(_status(db).values()) == {"ok"}
+
+
 def test_files_marked_unreadable_by_the_old_bug_recover(lib):
     m, db, tmp = lib
     _scan(db, tmp)
