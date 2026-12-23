@@ -154,6 +154,19 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         res["groups"] = decorate(res["groups"])
         return res
 
+    @app.get("/api/settings-pages")
+    def api_settings_pages():
+        """What PrintFloor's Settings page shows of this app, by topic; the page shows one of them with ?set=<id>."""
+        files = {"topic": "files", "name": "Files and Library", "about": "Folders, search shortcuts, AI tags", "order": 70}
+        device = {"topic": "device", "name": "This device", "about": "Drive letter, slicer helper", "order": 90}
+        return {"pages": [
+            {**files, "id": "folders", "title": "Folders to scan", "words": "nas rescan zip pdf"},
+            {**files, "id": "scan", "title": "Scanning", "words": "scan now stop"},
+            {**files, "id": "search", "title": "Search shortcuts", "words": "short names"},
+            {**files, "id": "ai", "title": "AI tags", "words": "claude api key mature model"},
+            {**device, "id": "device", "title": "This device", "words": "helper drive letter open folder"},
+            {**device, "id": "slicers", "title": "Slicers", "words": "orca bambu studio"}]}
+
     @app.get("/api/find")
     def api_find(q: str = ""):
         """PrintFloor's search over every app: the best few models. Opening one shows it with its search (#/model/12?q=…)."""

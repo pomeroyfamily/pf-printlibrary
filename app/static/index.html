@@ -70,7 +70,7 @@
 <dialog class="sheet" id="settings" aria-labelledby="settingsTitle">
   <div class="sheet-head"><h2 id="settingsTitle">Settings</h2><button type="button" class="icon-btn" data-close aria-label="Close">✕</button></div>
   <div class="sheet-body">
-    <section class="sec">
+    <section class="sec" data-sec="folders">
       <h3>Folders to scan</h3>
       <p class="note">Pick folders on the drives this server can see. Nothing in them is ever changed.</p>
       <ul id="roots" class="pick-list"></ul>
@@ -85,19 +85,19 @@
         <input id="interval" type="number" min="0" step="5"></label>
     </section>
 
-    <section class="sec">
+    <section class="sec" data-sec="search">
       <h3>Search shortcuts</h3>
       <p class="note">One per line: <b>short = long</b>. Searching either one finds both (HTTYD finds "How to Train Your Dragon" and the other way around).</p>
       <textarea id="aliases" class="aliases" rows="6" spellcheck="false" aria-label="Search shortcuts"></textarea>
     </section>
 
-    <section class="sec">
+    <section class="sec" data-sec="slicers">
       <h3>Slicers</h3>
       <p class="note">The printer saved inside a 3MF decides which slicer opens it. Use the names the helper listed when you installed it.</p>
       <div id="slicerMap" class="field-grid"></div>
     </section>
 
-    <section class="sec">
+    <section class="sec" data-sec="device">
       <h3>This device</h3>
       <label class="follow-check"><input id="helperOn" type="checkbox"> The PrintLibrary helper is installed on this PC
         <small class="muted">Shows the Open and Folder buttons.</small></label>
@@ -106,7 +106,7 @@
       <p class="note">Windows PC: <a href="helper/install.ps1" download>download the helper installer</a>, then right-click it &gt; Run with PowerShell. Run it again after installing a new slicer.</p>
     </section>
 
-    <section class="sec" id="aiSec">
+    <section class="sec" id="aiSec" data-sec="ai">
       <h3>AI tags</h3>
       <p class="note">Claude looks at each model's picture and writes a one-line description and search tags. Each unique picture is sent once; your own tag edits are always kept.</p>
       <label class="field"><span>API key</span><small id="aiKeyNote">Create one at console.anthropic.com (API keys). It's stored on this server and never shown again.</small>
@@ -127,7 +127,7 @@
       <p id="aiCmpNote" class="note" hidden></p>
     </section>
 
-    <section class="sec">
+    <section class="sec" data-sec="scan">
       <h3>Scanning</h3>
       <div class="row-actions"><button type="button" id="scanNow" class="btn primary">Scan now</button><button type="button" id="scanStop" class="btn">Stop</button></div>
       <div id="scanInfo" class="scan-info"></div>

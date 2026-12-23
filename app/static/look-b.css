@@ -40,3 +40,11 @@
   :root[data-look="b"] .dupe-rows li.file { grid-template-areas: "thumb name name" "thumb info info" "thumb keep keep" "acts acts acts"; }
   :root[data-look="b"] .dupe-rows li.file .acts { justify-self: end; }
 }
+
+/* one part of the settings on its own (?set=folders), inside PrintFloor's Settings page */
+:root[data-look="b"].pl-set body > :not(#settings, #toast, dialog) { display: none !important; }
+:root:root:root[data-look="b"].pl-set #settings { position: static; display: block; width: 100%; max-width: none; max-height: none; margin: 0; overflow: visible; transform: none; translate: none;
+  border: 1px solid var(--line); border-radius: 14px; background: var(--surface); box-shadow: none; animation: none; }
+:root[data-look="b"].pl-set #settings > .sheet-head, :root[data-look="b"].pl-set #settings .save-row, :root[data-look="b"].pl-set #settings .sec[hidden] { display: none; }
+:root[data-look="b"].pl-set #settings .sheet-body { max-height: none; overflow: visible; padding: 14px 18px; }
+:root:root:root[data-look="b"].pl-set #settings .sec { margin: 0; padding: 0; border: 0; background: none; }
