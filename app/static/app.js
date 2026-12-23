@@ -848,6 +848,9 @@ let pickCurrent = "";
 let draftRoots = [];
 // in PrintFloor the gear is gone: Settings is in PrintFloor's menu (PrintLibrary)
 const EMPTY_HOW = (inShell ? "Open Settings → PrintLibrary → Settings" : "Open Settings (gear, top right)") + ", pick the folders to scan, and press Scan now.";
+// One part of the settings on its own, inside PrintFloor's Settings page (?set=folders): it saves by itself
+const SET = new URLSearchParams(location.search).get("set");
+async function setSave() { if (SET && await saveSettings()) toast("Saved"); }
 async function openSettings() {
   SETTINGS = await api("api/settings");
   draftRoots = [...SETTINGS.scan_roots];
@@ -868,7 +871,7 @@ async function openSettings() {
   fillAiSettings();
   await pick("");
   await refreshStatus();
-  $("settings").showModal();
+  if (SET) { $("settings").show(); document.activeElement?.blur(); } else $("settings").showModal();
 }
 function rootLabel(server) {
   const m = (SETTINGS.path_maps || []).find((x) => server === x.server || server.startsWith(x.server.replace(/\/$/, "") + "/"));
@@ -881,7 +884,7 @@ function renderRoots() {
   const ul = $("roots");
   ul.replaceChildren(...draftRoots.map((r) => el("li", {},
     el("span", { text: rootLabel(r) }),
-    el("button", { type: "button", class: "btn sm", text: "Remove", onclick: () => { draftRoots = draftRoots.filter((x) => x !== r); renderRoots(); } }))));
+    el("button", { type: "button", class: "btn sm", text: "Remove", onclick: () => { draftRoots = draftRoots.filter((x) => x !== r); renderRoots(); setSave(); } }))));
   if (!draftRoots.length) ul.append(el("li", { class: "none", text: "No folders yet. Pick one below." }));
 }
 async function pick(path) {
@@ -1165,9 +1168,15 @@ function init() {
   new IntersectionObserver((es) => { if (es.some((e) => e.isIntersecting)) loadMore(); },
     { rootMargin: "800px 0px" }).observe($("more"));
   $("settingsBtn").addEventListener("click", openSettings);
+  if (SET) {
+    document.documentElement.classList.add("pl-set");
+    for (const sec of $("settings").querySelectorAll("[data-sec]")) sec.hidden = sec.dataset.sec !== SET;
+    $("settings").addEventListener("change", (e) => { if (!["aiKey", "aiCmpModel"].includes(e.target.id)) setSave(); });
+    openSettings().catch((e) => toast(e.message));
+  }
   // Inside PrintFloor: Settings lives in PrintFloor's Settings menu (PrintLibrary flyout), like PrintFloor's own
   try {
-    if (inShell && window.top.pfShell.setMenu?.(window, [{ label: "Settings", run: () => openSettings() }]) === true) {
+    if (inShell && !SET && window.top.pfShell.setMenu?.(window, [{ label: "Settings", run: () => openSettings() }]) === true) {
       $("settingsBtn").hidden = true;
     }
   } catch (_) { /* older PrintFloor: keep the gear */ }
@@ -1175,7 +1184,7 @@ function init() {
     d.addEventListener("click", (e) => { if (e.target === d || e.target.closest("[data-close]")) d.close(); });
   }
   $("statusBtn").addEventListener("click", openSettings);
-  $("pickAdd").addEventListener("click", () => { if (pickCurrent && !draftRoots.includes(pickCurrent)) { draftRoots.push(pickCurrent); renderRoots(); } });
+  $("pickAdd").addEventListener("click", () => { if (pickCurrent && !draftRoots.includes(pickCurrent)) { draftRoots.push(pickCurrent); renderRoots(); setSave(); } });
   $("saveSettings").addEventListener("click", saveSettings);
   $("scanNow").addEventListener("click", async () => {
     if (!(await saveSettings())) return;
