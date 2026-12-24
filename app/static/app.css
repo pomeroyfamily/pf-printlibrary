@@ -424,3 +424,12 @@ main { padding-top: 12px; }
 .live-read { opacity: 1; color: color-mix(in srgb, var(--muted) 70%, var(--ink)); }
 .chip.r-bytes { color: color-mix(in srgb, var(--fail) 70%, var(--ink)); }
 .keep { color: color-mix(in srgb, var(--done, #2e9e5b) 60%, var(--ink)); }
+
+/* The model window only ever scrolls up and down: long names wrap, and a line's buttons go under it when there's no room */
+.sec, .comp-list { grid-template-columns: minmax(0, 1fr); }
+.companions .comp-line, .zip-inside .comp-line { flex-wrap: wrap; }
+.companions .comp-name, .zip-inside .comp-name { flex: 1 1 140px; white-space: normal; overflow-wrap: anywhere; }
+.copy-box { position: fixed; top: 0; left: 0; width: 1px; height: 1px; padding: 0; border: 0; opacity: 0; }
+.dupe-rows .info .chip { white-space: normal; overflow-wrap: anywhere; min-width: 0; max-width: 100%; }
+/* The amber on its own is too pale to read on white */
+.ext.ezip, .chip.r-mesh, .chip.r-zipped { color: color-mix(in srgb, var(--paused) 60%, var(--ink)); }

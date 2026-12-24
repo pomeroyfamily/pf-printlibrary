@@ -10,6 +10,7 @@ import subprocess
 import sys
 import time
 import urllib.request
+import zipfile
 from pathlib import Path
 
 import pytest
@@ -61,6 +62,15 @@ def _models(root: Path, many=False):
         else:
             make_3mf(folder / f"{names[i % len(names)]} {i}.3mf", "Bambu Lab X1 Carbon" if i % 2 else "Bambu Lab A1",
                      plates=1 + i % 3, source_file=f"{names[i % len(names)]}.stl")
+    # a ZIP with long names and pictures, as Patreon posts come
+    models_zip = root / "Patreon" / "Creator 1" / "Detective Dog Dragon 2 Versions (Free if you join Tribes)" / "Detective_Dog_Dragon.zip"
+    make_stl(root / "part.stl")
+    models_zip.parent.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(models_zip, "w") as z:
+        for v in ("Double_Version1", "Double_Version2", "Single_Version1"):
+            z.write(root / "part.stl", f"Detective Dog Dragon Two Versions/Detective_Dog_{v}_STL.stl")
+        z.writestr("Detective Dog Pictures/Filament_Links_and_Disclaimers_for_the_whole_set.txt", "hello")
+    (root / "part.stl").unlink()
     # duplicates, so the Duplicates view has something
     for i in range(3):
         make_3mf(root / "Downloads" / f"Owl lightbox {i}.3mf", "Bambu Lab X1 Carbon", designer_id="1", process="dup")
