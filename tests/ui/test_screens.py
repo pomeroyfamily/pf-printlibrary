@@ -56,6 +56,31 @@ def test_popups(screen, apps, where, w, h):
     assert problems == [] and s.errors == [], "\n".join(problems + s.errors)
 
 
+@pytest.mark.parametrize("w,h", [(1152, 851), WIDTHS[1], WIDTHS[2], WIDTHS[3]], ids=lambda v: str(v))
+def test_zip_popup_never_scrolls_sideways_and_copies_the_folder(screen, w, h):
+    s = screen(w, h, True, "models").open()
+    s.frame.fill("#q", "Detective_Dog_Dragon")
+    s.page.wait_for_timeout(1200)
+    s.press("#results > *:first-child")
+    s.frame.wait_for_selector(".zip-inside .zip-model")
+    d = s.frame.query_selector("dialog[open]")
+    problems = _fits(s, d)
+    # every row's buttons are on screen, and names are shown whole
+    body = s.frame.query_selector("#modelBody").bounding_box()
+    for b in s.frame.query_selector_all(".zip-inside .btn"):
+        r = b.bounding_box()
+        assert r["x"] + r["width"] <= body["x"] + body["width"] + 1, "a button is cut off"
+    assert s.frame.evaluate("() => [...document.querySelectorAll('.zip-inside .comp-name')].every(e => e.scrollWidth <= e.clientWidth + 1)")
+    # one press copies the folder, over plain http too (no clipboard API there)
+    s.frame.evaluate("""() => { Object.defineProperty(navigator, 'clipboard', {value: undefined, configurable: true});
+      window.copied = null; document.addEventListener('copy', () => { const a = document.activeElement; window.copied = a.value; }); }""")
+    s.frame.click("#modelBody .copy-folder")
+    s.page.wait_for_timeout(200)
+    assert s.frame.evaluate("() => window.copied") == s.frame.inner_text("#modelBody .where")
+    assert s.frame.evaluate("() => window.copied").endswith("Detective Dog Dragon 2 Versions (Free if you join Tribes)")
+    assert problems == [] and s.errors == [], "\n".join(problems + s.errors)
+
+
 TABBABLE = """[...document.querySelectorAll('a[href], button, input, select, textarea, [tabindex]')]
   .filter(e => !e.disabled && e.tabIndex >= 0 && !e.closest('[hidden], dialog:not([open]), [inert]')
      && getComputedStyle(e).visibility !== 'hidden' && e.getClientRects().length && e.offsetParent !== null

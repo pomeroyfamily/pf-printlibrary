@@ -73,15 +73,20 @@ function launch(action, f, slicer) {
   if (!p) { toast("This file isn't in a mapped drive (PL_PATHS)."); return; }
   window.location.href = helperLink(action, p, slicer);
 }
-async function copyText(t) {
-  try { await navigator.clipboard.writeText(t); toast("Path copied"); }
-  catch { prompt("Copy the path:", t); }
+async function copyText(t, said = "Path copied") {
+  try { await navigator.clipboard.writeText(t); toast(said); return; } catch { /* not over plain http: the older way */ }
+  // Inside the open popup: everything outside it can't take the focus
+  const back = document.activeElement, box = el("textarea", { class: "copy-box", "aria-hidden": "true", tabindex: "-1" });
+  box.value = t;
+  ([...document.querySelectorAll("dialog[open]")].pop() || document.body).append(box);
+  box.focus({ preventScroll: true }); box.select();
+  let ok = false;
+  try { ok = document.execCommand("copy"); } catch { /* asked below */ }
+  box.remove();
+  if (back && back.focus) back.focus({ preventScroll: true });
+  if (ok) toast(said); else prompt("Copy the path:", t);
 }
-async function copyPath(f) {
-  const p = myPath(f.pc_path) || f.path;
-  try { await navigator.clipboard.writeText(p); toast("Path copied"); }
-  catch { prompt("Copy the path:", p); }
-}
+const copyPath = (f) => copyText(myPath(f.pc_path) || f.path);
 // Inside PrintFloor with PrintQueue next to it: a file can go straight to PrintQueue's New form (pre-filled)
 function canQueue() {
   try { return inShell && window.top.pfShell.apps().some((a) => a.key === "queue"); } catch (_) { return false; }
@@ -309,12 +314,14 @@ async function zipSection(f, onModel) {
   const rest = r.members.filter((m) => m.kind !== "model" && m.kind !== "image");
   const badge = (m) => el("span", { class: `ext e${m.ext}`, text: (m.ext || "?").toUpperCase().slice(0, 4) });
   const short = (n) => n.split("/").pop();
+  // Long names break after _ - and /, not in the middle of a word
+  const breaks = (n) => n.split(/(?<=[_\-/])/).flatMap((t) => [t, el("wbr")]);
   const folderOf = (n) => n.includes("/") ? n.slice(0, n.lastIndexOf("/")) : "";
   let picked = null;
   const modelRows = models.map((m) => {
     const li = el("li", { class: "comp-row zip-model" },
       el("div", { class: "comp-line" }, badge(m),
-        el("span", { class: "comp-name", title: m.name }, short(m.name), folderOf(m.name) ? el("span", { class: "muted small", text: `  ${folderOf(m.name)}` }) : null),
+        el("span", { class: "comp-name", title: m.name }, breaks(short(m.name)), folderOf(m.name) ? el("span", { class: "muted small", text: `  ${folderOf(m.name)}` }) : null),
         el("span", { class: "muted small", text: fmtSize(m.size) }),
         el("button", { type: "button", class: "btn sm", text: "3D", title: "Show this model in 3D",
           onclick: () => { mark(li); onModel(m.name, true); } }),
@@ -337,7 +344,7 @@ async function zipSection(f, onModel) {
         } })
       : el("a", { class: "btn sm ghost", href: url(m, "download"), text: "Download" });
     return el("li", { class: "comp-row" }, el("div", { class: "comp-line" }, badge(m),
-      el("span", { class: "comp-name", text: m.name, title: m.name }), el("span", { class: "muted small", text: fmtSize(m.size) }), btn), extra);
+      el("span", { class: "comp-name", title: m.name }, breaks(m.name)), el("span", { class: "muted small", text: fmtSize(m.size) }), btn), extra);
   });
   const sec = el("section", { class: "sec zip-inside" },
     el("h3", { text: `Inside this ZIP · ${r.members.length} file${r.members.length === 1 ? "" : "s"}` }),
@@ -470,7 +477,9 @@ function showModel(g) {
     el("div", { class: "sec" },
       where,
       g.families.length ? el("div", { class: "chips" }, g.families.map((f) => famBadge(f))) : null,
-      el("div", { class: "row-actions" }, searchFolder)),
+      el("div", { class: "row-actions" },
+        el("button", { type: "button", class: "btn sm copy-folder", text: "Copy folder path", onclick: () => copyText(folderText(g), "Folder path copied") }),
+        searchFolder)),
     el("section", { class: "sec" },
       el("h3", { text: `${g.files.length} file${g.files.length > 1 ? "s" : ""}` }),
       el("ul", { class: "files" }, rows)));
