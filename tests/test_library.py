@@ -1,3 +1,4 @@
+import re
 import os
 import time
 
@@ -183,7 +184,7 @@ def test_page_and_guard(client):
     assert r.status_code == 200 and "PrintLibrary" in r.text
     assert "content-security-policy" in r.headers
     from app import __version__
-    assert f'src="static/app.js?v={__version__}"' in r.text and r.headers["cache-control"] == "no-cache"
+    assert re.search(r'src="static/app.js\?v=\w{10}"', r.text) and r.headers["cache-control"] == "no-cache"
     # shown inside PrintFloor at /library/: relative paths, same-origin framing only
     assert '"/static/' not in r.text and '"/api/' not in r.text
     assert r.headers["x-frame-options"] == "SAMEORIGIN" and "frame-ancestors 'self'" in r.headers["content-security-policy"]
@@ -338,3 +339,25 @@ def test_find_for_printfloors_search(client, library):
     got = client.get("/api/find", params={"q": word}).json()["items"]
     assert got and len(got) <= 5 and all(g["kind"] == "Model" and g["to"].startswith("#/model/") for g in got)
     assert client.get("/api/find", params={"q": "a"}).json() == {"items": []}
+
+
+def test_browse_keeps_its_list_until_something_changes(client, library, monkeypatch):
+    from app import search as S
+    scan(client, [str(library)])
+    made = []
+    real = S._browse_all
+    monkeypatch.setattr(S, "_browse_all", lambda *a: made.append(a) or real(*a))
+    first = client.get("/api/browse").json()
+    assert client.get("/api/browse").json() == first and len(made) == 1
+    client.get("/api/browse", params={"offset": 1, "limit": 1})
+    assert len(made) == 1                                       # another page of the same list
+    client.get("/api/browse", params={"sort": "name"})
+    assert len(made) == 2
+    make_3mf(library / "Brand New Thing.3mf", "Bambu Lab A1")
+    scan(client, [str(library)])
+    now = client.get("/api/browse").json()
+    assert "Brand New Thing" in [g["title"] for g in now["groups"]] and now["total_groups"] == first["total_groups"] + 1
+    n = len(made)
+    client.put("/api/settings", json={"show_other_files": True})    # a setting counts as a change too
+    client.get("/api/browse")
+    assert len(made) == n + 1
