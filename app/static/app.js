@@ -429,7 +429,7 @@ function showModel(g) {
   $("modelTitle").textContent = displayTitle(g);
   const where = el("p", { class: "where", text: folderText(g) });
   const searchFolder = el("button", { type: "button", class: "btn sm ghost", text: "Search this folder",
-    onclick: () => { $("modelDlg").close(); $("q").value = g.folder.split("/").pop() || ""; runSearch(); } });
+    onclick: () => { $("modelDlg").close(); everywhere = true; $("q").value = g.folder.split("/").pop() || ""; runSearch(); } });
   const v = viewer("cover big", { zoom: true });
   const p3 = make3dPanel();
   let compPics = [];
@@ -596,10 +596,20 @@ async function loadMore() {
   finally { if (page && page.key === key) { page.loading = false; updateMore(); } }
 }
 
+// With a folder open, the search box searches that folder and every folder below it
+let everywhere = false;      // "Search everything" was pressed, or the search came from somewhere else
+const scope = () => (VIEW === "folders" && folderPath && !everywhere ? folderPath : "");
+const scopeName = () => scope().replace(/\/+$/, "").split("/").pop();
+function searchHint() {
+  $("q").placeholder = scope() ? `Search in ${scopeName()} and its folders…` : "Search: part of a name, a designer, a folder…";
+}
+
 async function runSearch() {
   const q = $("q").value.trim();
+  if (!q) everywhere = false;
+  const under = q ? scope() : "";
   const family = $("family").value, ext = $("ext").value, sort = $("sort").value, kind = $("kind").value;
-  const key = JSON.stringify([q, family, ext, sort, kind]);
+  const key = JSON.stringify([q, family, ext, sort, kind, under]);
   lastQuery = key;
   const on = [family, ext, kind].filter(Boolean).length;
   $("moreDot").hidden = !on;
@@ -607,19 +617,20 @@ async function runSearch() {
   if (!q && VIEW !== "models") { refresh(); return; }
   $("order").hidden = true;
   $("sort").hidden = !!q;   // search results are ordered by how well they match
-  $("results").hidden = false; $("tree").hidden = true; $("crumbs").hidden = true;
+  $("results").hidden = false; $("tree").hidden = true; $("dupes").hidden = true; $("crumbs").hidden = !under;
   for (const id of ["family", "ext", "kind"]) $(id).hidden = false;
   urlState();
-  const url = q ? `api/search?${new URLSearchParams({ q, family, ext, kind })}`
+  const url = q ? `api/search?${new URLSearchParams({ q, family, ext, kind, under })}`
                 : `api/browse?${new URLSearchParams({ sort, family, ext, kind })}`;
   try {
     const r = await api(`${url}&offset=0&limit=${PAGE}`);
+    if (under && $("crumbs").dataset.path !== under) drawCrumbs(await api(`api/tree?${new URLSearchParams({ path: under })}`));
     if (lastQuery !== key) return;
     page = { key, url, offset: r.groups.length, total: r.total_groups || 0, loading: false };
     $("results").replaceChildren(...r.groups.map(card));
     $("empty").hidden = r.groups.length > 0;
     if (q) {
-      $("emptyTitle").textContent = `Nothing matches “${q}”`;
+      $("emptyTitle").textContent = under ? `Nothing in ${scopeName()} matches “${q}”` : `Nothing matches “${q}”`;
       $("emptyText").textContent = "Try part of a word, or check the printer and type filters.";
     } else if (family || ext || kind) {
       $("emptyTitle").textContent = "No models match these filters";
@@ -628,7 +639,8 @@ async function runSearch() {
       $("emptyTitle").textContent = "Nothing cataloged yet";
       $("emptyText").textContent = EMPTY_HOW;
     }
-    $("summary").replaceChildren(...(r.groups.length ? summaryFor(r, q) : []));
+    $("summary").replaceChildren(...(r.groups.length ? summaryFor(r, q) : []), ...(under ? [r.groups.length ? ` in ${scopeName()} and its folders ` : "",
+      el("button", { type: "button", class: "btn sm", id: "searchAll", text: "Search everything", onclick: () => { everywhere = true; runSearch(); } })] : []));
     updateMore();
   } catch (e) { toast(e.message); }
 }
@@ -948,6 +960,7 @@ function refresh() {
   const models = VIEW === "models" || !!$("q").value.trim();
   for (const id of ["family", "ext", "kind"]) $(id).hidden = !models;
   $("sort").hidden = !models || !!$("q").value.trim();
+  searchHint();
   $("order").hidden = models || VIEW === "dupes";
   $("crumbs").hidden = VIEW !== "folders" || models;
   $("tree").hidden = VIEW !== "list" || models;
@@ -965,8 +978,8 @@ function urlState() {
   const p = new URLSearchParams();
   const q = $("q").value.trim();
   if (q) p.set("q", q);
-  if (!q && VIEW !== "models") p.set("view", VIEW);
-  if (!q && VIEW === "folders" && folderPath) p.set("path", folderPath);
+  if ((!q || scope()) && VIEW !== "models") p.set("view", VIEW);
+  if ((!q || scope()) && VIEW === "folders" && folderPath) p.set("path", folderPath);
   history.replaceState(null, "", p.toString() ? `?${p}` : location.pathname);
 }
 const countText = (f) => [f.folders ? `${f.folders} folder${f.folders > 1 ? "s" : ""}` : null,
@@ -1001,19 +1014,25 @@ function fileCard(f) {
       f.ext === "3mf" ? el("div", { class: "chips" }, famBadge(f.printer_family, f.printer_source === "name")) : null,
       el("p", { class: "count", text: meta.join(" · ") })));
 }
+function drawCrumbs(r) {
+  const go = (path) => () => { $("q").value = ""; folderPath = path; refresh(); };
+  const crumbs = [el("button", { type: "button", text: "Library", onclick: go("") })];
+  for (const c of r.crumbs) {
+    crumbs.push(el("span", { class: "sep", text: "›" }), el("button", { type: "button", text: c.name, title: c.pc_path || c.path, onclick: go(c.path) }));
+  }
+  $("crumbs").replaceChildren(...crumbs);
+  $("crumbs").dataset.path = r.path;
+}
 async function showFolder(path) {
   folderPath = path || "";
+  everywhere = false;
+  searchHint();
   urlState();
   let r;
   try { r = await api(`api/tree?${new URLSearchParams({ path: folderPath })}`); }
   catch (e) { toast(e.message); if (folderPath) return showFolder(""); return; }
   if (VIEW !== "folders" || $("q").value.trim()) return;
-  const crumbs = [el("button", { type: "button", text: "Library", onclick: () => showFolder("") })];
-  for (const c of r.crumbs) {
-    crumbs.push(el("span", { class: "sep", text: "›" }), el("button", { type: "button", text: c.name, title: c.pc_path || c.path,
-      onclick: () => showFolder(c.path) }));
-  }
-  $("crumbs").replaceChildren(...crumbs);
+  drawCrumbs(r);
   $("results").replaceChildren(...inOrder(r, folderCard, fileCard));
   const nf = r.files.length, nd = r.folders.length;
   $("summary").replaceChildren(...(folderPath

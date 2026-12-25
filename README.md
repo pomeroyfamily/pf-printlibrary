@@ -25,6 +25,9 @@ Sibling of [PF PrintFloor](https://github.com/pomeroyfamily/pf-printfloor) and P
 Also: a 3D view, what's inside ZIPs, duplicates by shape, and AI descriptions of every picture (so "dice tower" finds
 `DT_v3_final.3mf`); see below. On a phone, search stays at the top and **Filter** holds the views, printer, file type and sort.
 
+In Folders you can sort by name or age, and with a folder open the search box looks in that folder and everything below it
+(**Search everything** goes wider).
+
 Not there yet: matching STLs to the 3MFs they belong to, and an organize mode.
 
 ## Install on TrueNAS

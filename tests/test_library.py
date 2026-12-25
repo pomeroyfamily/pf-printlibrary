@@ -317,6 +317,20 @@ def test_search_shortcuts(client, library):
     assert not any("Hiccup" in t for t in titles("httyd"))
 
 
+def test_search_in_a_folder_and_below(client, library):
+    from tests.conftest import make_stl
+    for d in ("Patreon/RakiBox/Snakes/Ball Python", "Patreon/RakiBox2", "Dump"):
+        (library / "3DPrint" / d).mkdir(parents=True, exist_ok=True)
+        make_stl(library / "3DPrint" / d / "Python Magnet.stl", 8)
+    scan(client, [str(library)])
+    files = lambda **p: sorted(f["path"] for g in client.get("/api/search", params=p).json()["groups"] for f in g["files"])   # noqa: E731
+    assert len(files(q="python magnet")) == 3
+    under = str(library / "3DPrint" / "Patreon" / "RakiBox")
+    assert [p.startswith(under + "/Snakes/") for p in files(q="python magnet", under=under)] == [True]      # not RakiBox2
+    assert len(files(q="pythn magnet", under=under)) == 1                                                       # misspelled, still in there
+    assert files(q="python magnet", under="/nowhere") == []
+
+
 def test_find_for_printfloors_search(client, library):
     scan(client, [str(library)])
     any_model = client.get("/api/browse").json()["groups"][0]

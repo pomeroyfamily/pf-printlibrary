@@ -148,9 +148,9 @@ def create_app(cfg: Config | None = None) -> FastAPI:
     # ---- search / browse --------------------------------------------------------------------------------
     @app.get("/api/search")
     def api_search(q: str = "", family: str | None = None, ext: str | None = None, kind: str | None = None,
-                   missing: bool = False, offset: int = Query(0, ge=0), limit: int = Query(60, ge=1, le=200)):
+                   under: str = "", missing: bool = False, offset: int = Query(0, ge=0), limit: int = Query(60, ge=1, le=200)):
         res = search(db, vocab, q, include_missing=missing, family=family or None, ext=ext or None,
-                     kind=kind or None, offset=offset, limit=limit)
+                     kind=kind or None, under=under or None, offset=offset, limit=limit)
         res["groups"] = decorate(res["groups"])
         return res
 
