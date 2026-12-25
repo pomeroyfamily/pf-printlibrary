@@ -10,9 +10,11 @@ Substring matching comes from SQLite FTS5 'trigram': any 3+ letters inside a wor
 """
 from __future__ import annotations
 
+import copy
 import difflib
 import json
 import threading
+from collections import OrderedDict
 from dataclasses import dataclass
 
 from . import ai, names
@@ -337,9 +339,34 @@ def file_dict(r, copies: int = 1) -> dict:
     }
 
 
+_KEPT: "OrderedDict[tuple, tuple[int, dict]]" = OrderedDict()
+_KEPT_MAX = 4                       # whole lists: a few filters / sorts are plenty
+_KEPT_LOCK = threading.Lock()
+
+
 def browse(db: Database, *, sort: str = "newest", family: str | None = None, ext: str | None = None,
            kind: str | None = None, offset: int = 0, limit: int = 60) -> dict:
-    """Every model in the catalog, a page at a time."""
+    """Every model in the catalog, a page at a time. Grouping the whole catalog is the slow part, so the grouped list
+    is kept until anything in the database changes (this one connection does all the writing)."""
+    key = (db.uid, sort, family, ext, kind)
+    stamp = db.changes()                    # taken before reading: a change meanwhile makes the kept list old
+    with _KEPT_LOCK:
+        hit = _KEPT.get(key)
+        if hit and hit[0] == stamp:
+            _KEPT.move_to_end(key)
+    if not hit or hit[0] != stamp:
+        hit = (stamp, _browse_all(db, sort, family, ext, kind))
+        with _KEPT_LOCK:
+            _KEPT[key] = hit
+            _KEPT.move_to_end(key)
+            while len(_KEPT) > _KEPT_MAX:
+                _KEPT.popitem(last=False)
+    whole = hit[1]
+    # copies: the caller adds to what it gets
+    return {**whole, "groups": copy.deepcopy(whole["groups"][offset:offset + limit]), "offset": offset}
+
+
+def _browse_all(db: Database, sort: str, family: str | None, ext: str | None, kind: str | None) -> dict:
     only = "" if db.get_settings().get("show_other_files") else f"AND {MODEL_SQL}"
     rows = db.query(f"SELECT * FROM files WHERE status='ok' {only}")
     if family:
@@ -353,5 +380,5 @@ def browse(db: Database, *, sort: str = "newest", family: str | None = None, ext
         groups.sort(key=lambda g: (g["root"], g["folder"].lower(), g["title"].lower()))
     else:  # newest added first
         groups.sort(key=lambda g: -g["added"])
-    return {"groups": groups[offset:offset + limit], "offset": offset, "total_groups": len(groups),
+    return {"groups": groups, "offset": 0, "total_groups": len(groups),
             "total_files": sum(len(g["files"]) for g in groups)}

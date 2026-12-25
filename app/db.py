@@ -2,6 +2,7 @@
 ("coon" finds "raccoon") without a separate search server."""
 from __future__ import annotations
 
+import itertools
 import json
 import sqlite3
 import threading
@@ -98,10 +99,14 @@ DEFAULT_SETTINGS: dict[str, Any] = {
 }
 
 
+_UIDS = itertools.count(1)
+
+
 class Database:
     def __init__(self, path: Path):
         path.parent.mkdir(parents=True, exist_ok=True)
         self.path = path
+        self.uid = next(_UIDS)
         self._lock = threading.RLock()
         self.conn = sqlite3.connect(str(path), check_same_thread=False, isolation_level=None)
         self.conn.row_factory = sqlite3.Row
@@ -115,6 +120,11 @@ class Database:
                 if col not in cols:  # catalogs made by older versions
                     self.conn.execute(f"ALTER TABLE files ADD COLUMN {col} {typ}")
             self.conn.execute("INSERT OR IGNORE INTO meta(key, value) VALUES('schema_version', ?)", (str(SCHEMA_VERSION),))
+
+    def changes(self) -> int:
+        """Goes up with every row written (all writing goes through this one connection). Waits for an open transaction."""
+        with self._lock:
+            return self.conn.total_changes
 
     # -- tiny helpers -------------------------------------------------------------------------------------
     def execute(self, sql: str, params: tuple | dict = ()) -> sqlite3.Cursor:

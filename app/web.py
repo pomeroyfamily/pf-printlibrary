@@ -13,7 +13,6 @@ from urllib.parse import urlencode
 
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.responses import StreamingResponse, FileResponse, HTMLResponse, PlainTextResponse
-from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from . import __version__, ai, companions, dupes, mesh3d, names, zips
@@ -25,17 +24,10 @@ from .ai import Tagger
 from .scanner import AutoScan, Scanner
 
 
-class RevalidatedStatic(StaticFiles):
-    """Static files with Cache-Control: no-cache, so an update never pairs a new page with old cached CSS/JS.
-    An unchanged file costs a 304 (ETag), so it's cheap on the LAN."""
-
-    def file_response(self, *args, **kwargs):
-        resp = super().file_response(*args, **kwargs)
-        resp.headers["Cache-Control"] = "no-cache"
-        return resp
 from .scanner import store_thumb as scanner_store_thumb
 from .search import Vocabulary, browse, file_dict, search
 from . import tree
+from .speed import Compress, VersionedStatic, versioned_page
 
 STATIC = Path(__file__).parent / "static"
 
@@ -133,17 +125,17 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         return groups
 
     # ---- page -------------------------------------------------------------------------------------------
+    raw, page_version = versioned_page(STATIC, (STATIC / "index.html").read_text(encoding="utf-8"))
+    app.add_middleware(Compress)
+
     @app.get("/", response_class=HTMLResponse)
     def index():
-        # stamp the version on our own files so browsers fetch new ones after an update
-        html = (STATIC / "index.html").read_text(encoding="utf-8")
-        for name in ("app.css", "theme.css", "look-b.css", "pf-ui.css", "pf-ui.js", "app.js", "theme.js", "icon.svg"):
-            html = html.replace(f"static/{name}\"", f"static/{name}?v={__version__}\"")
+        html = raw
         html = html.replace("</h1>", f'</h1><!-- v{__version__} -->', 1)
-        html = html.replace("<html ", f'<html data-v="{__version__}" ', 1)
+        html = html.replace("<html ", f'<html data-v="{page_version}" ', 1)
         return HTMLResponse(html, headers={"Cache-Control": "no-cache"})
 
-    app.mount("/static", RevalidatedStatic(directory=STATIC), name="static")
+    app.mount("/static", VersionedStatic(directory=STATIC, version=page_version), name="static")
 
     # ---- search / browse --------------------------------------------------------------------------------
     @app.get("/api/search")
