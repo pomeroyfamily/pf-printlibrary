@@ -100,6 +100,39 @@ def test_phone_has_one_line_of_tools(screen):
     assert f.is_visible(".top #viewSeg") and not f.is_visible("#phMore")
 
 
+@pytest.mark.parametrize("w,h", [WIDTHS[0], WIDTHS[3]], ids=["desktop", "phone"])
+def test_folders_sort_by_name_and_age(screen, w, h):
+    """Danny, 2026-12-24: "I want sorting here. Name/age"."""
+    s = screen(w, h, True, "folders").open()
+    f = s.frame
+    s.press("#results .folder-card:first-child")
+    s.page.wait_for_timeout(500)
+    phone, names = f.is_visible("#phMore"), lambda: f.locator("#results .card-link").all_inner_texts()   # noqa: E731
+    ages = "() => PL_TEST = [...document.querySelectorAll('#results .folder-card .count')].map((e) => Date.parse(e.textContent.split(' · ').pop()))"
+    a_z = names()
+    folders = f.locator("#results .folder-card").count()
+    assert a_z[:folders] == sorted(a_z[:folders], key=str.lower)
+
+    def by(v):
+        if phone:
+            s.press("#phMore")
+        f.select_option("#order", v)
+        if phone:
+            s.press(".pf-more .sheet-head button")
+        s.page.wait_for_timeout(500)
+    by("name-")
+    assert names()[:folders] == a_z[:folders][::-1]
+    by("new")
+    new = f.evaluate(ages)
+    assert new == sorted(new, reverse=True)
+    by("old")
+    old = f.evaluate(ages)
+    assert old == sorted(old) and s.check() == []
+    s.page.reload()                                       # remembered
+    s.page.wait_for_timeout(800)
+    assert s.frame.input_value("#order") == "old" and s.errors == []
+
+
 TABBABLE = """[...document.querySelectorAll('a[href], button, input, select, textarea, [tabindex]')]
   .filter(e => !e.disabled && e.tabIndex >= 0 && !e.closest('[hidden], dialog:not([open]), [inert]')
      && getComputedStyle(e).visibility !== 'hidden' && e.getClientRects().length && e.offsetParent !== null

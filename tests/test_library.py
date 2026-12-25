@@ -290,6 +290,7 @@ def test_folder_tree_drills_down(client, library):
     assert [f["name"] for f in lvl1["folders"]] == ["Dump", "Patreon"]
     assert [c["name"] for c in lvl1["crumbs"]] == ["3DPrint"]
     patreon = next(f for f in lvl1["folders"] if f["name"] == "Patreon")
+    assert patreon["newest"] == max(p.stat().st_mtime for p in (library / "3DPrint" / "Patreon").rglob("*.*") if p.is_file())
     assert patreon["files"] == 5 and patreon["folders"] == 1
     deep = client.get("/api/tree", params={"path": patreon["path"] + "/Some Designer/2026-07"}).json()
     assert [c["name"] for c in deep["crumbs"]] == ["3DPrint", "Patreon", "Some Designer", "2026-07"]

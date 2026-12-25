@@ -605,6 +605,7 @@ async function runSearch() {
   $("moreDot").hidden = !on;
   $("phMore").setAttribute("aria-label", on ? `View and filter (${on} filter${on === 1 ? "" : "s"} on)` : "View and filter");
   if (!q && VIEW !== "models") { refresh(); return; }
+  $("order").hidden = true;
   $("sort").hidden = !!q;   // search results are ordered by how well they match
   $("results").hidden = false; $("tree").hidden = true; $("crumbs").hidden = true;
   for (const id of ["family", "ext", "kind"]) $(id).hidden = false;
@@ -947,6 +948,7 @@ function refresh() {
   const models = VIEW === "models" || !!$("q").value.trim();
   for (const id of ["family", "ext", "kind"]) $(id).hidden = !models;
   $("sort").hidden = !models || !!$("q").value.trim();
+  $("order").hidden = models || VIEW === "dupes";
   $("crumbs").hidden = VIEW !== "folders" || models;
   $("tree").hidden = VIEW !== "list" || models;
   $("dupes").hidden = VIEW !== "dupes" || models;
@@ -970,18 +972,29 @@ function urlState() {
 const countText = (f) => [f.folders ? `${f.folders} folder${f.folders > 1 ? "s" : ""}` : null,
   `${f.files.toLocaleString()} file${f.files === 1 ? "" : "s"}`].filter(Boolean).join(" · ");
 
+// Folders and files by name or by date (a folder's date is that of its newest file); the choice is remembered
+const byName = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" }).compare;
+function ordered(list, date) {
+  const by = $("order").value, name = (a, b) => byName(a.name, b.name);
+  if (by === "name-") return [...list].sort((a, b) => name(b, a));
+  if (by === "new" || by === "old") return [...list].sort((a, b) => (by === "new" ? 1 : -1) * ((b[date] || 0) - (a[date] || 0)) || name(a, b));
+  return [...list].sort(name);
+}
+const inOrder = (r, folder, file) => [...ordered(r.folders, "newest").map(folder), ...ordered(r.files, "mtime").map(file)];
+const dateText = (t) => (t ? [fmtDate(t)] : []);
+
 function folderCard(f) {
   return el("article", { class: "card folder-card", onclick: () => showFolder(f.path) },
     el("div", { class: "cover folder-pic" }, el("img", { src: "static/folder.svg", alt: "" })),
     el("div", { class: "card-name" }, el("h3", {}, el("button", { type: "button", class: "card-link", text: f.name, "aria-description": "open folder" })),
-      el("p", { class: "count", text: countText(f) })));
+      el("p", { class: "count", title: "Date of its newest file", text: [countText(f), ...dateText(f.newest)].join(" · ") })));
 }
 function fileCard(f) {
   const v = viewer("cover", { lazy: true });
   v.set(plateImages(f));
   const meta = [f.ext.toUpperCase()];
   if (f.ext === "3mf" && f.plates) meta.push(`${f.plates} plate${f.plates > 1 ? "s" : ""}`);
-  meta.push(fmtSize(f.size));
+  meta.push(fmtSize(f.size), ...dateText(f.mtime));
   return el("article", { class: "card file-card", "data-kind": f.ext === "3mf" ? "3mf" : "other", onclick: () => showFile(f.id) },
     v,
     el("div", { class: "card-name" }, el("h3", {}, el("button", { type: "button", class: "card-link", text: f.name, "aria-description": "details" })),
@@ -1001,7 +1014,7 @@ async function showFolder(path) {
       onclick: () => showFolder(c.path) }));
   }
   $("crumbs").replaceChildren(...crumbs);
-  $("results").replaceChildren(...r.folders.map(folderCard), ...r.files.map(fileCard));
+  $("results").replaceChildren(...inOrder(r, folderCard, fileCard));
   const nf = r.files.length, nd = r.folders.length;
   $("summary").replaceChildren(...(folderPath
     ? [el("b", { text: String(nd) }), ` folder${nd === 1 ? "" : "s"} · `, el("b", { text: String(nf) }), ` file${nf === 1 ? "" : "s"} here`]
@@ -1026,7 +1039,7 @@ function treeFolderRow(f) {
       kids.replaceChildren(el("li", { class: "loading", text: "Loading…" }));
       try {
         const r = await api(`api/tree?${new URLSearchParams({ path: f.path })}`);
-        kids.replaceChildren(...r.folders.map(treeFolderRow), ...r.files.map(treeFileRow));
+        kids.replaceChildren(...inOrder(r, treeFolderRow, treeFileRow));
         if (!r.folders.length && !r.files.length) kids.replaceChildren(el("li", { class: "loading", text: "Empty" }));
       } catch (e) { loaded = false; kids.replaceChildren(el("li", { class: "loading", text: e.message })); }
     }
@@ -1034,7 +1047,7 @@ function treeFolderRow(f) {
   caret.addEventListener("click", (e) => { e.stopPropagation(); toggle(); });
   const row = el("div", { class: "trow", onclick: toggle },
     caret, el("img", { class: "tpic icon", src: "static/folder.svg", alt: "" }),
-    el("span", { class: "tname" }, el("b", { text: f.name }), el("span", { text: countText(f) })),
+    el("span", { class: "tname" }, el("b", { text: f.name }), el("span", { text: [countText(f), ...dateText(f.newest)].join(" · ") })),
     el("span", { class: "acts" }));
   const li = el("li", {}, row, kids);
   li.expand = toggle;
@@ -1049,7 +1062,7 @@ function treeFileRow(f) {
   const meta = el("span", {},
     el("span", { class: `ext e${f.ext}`, text: f.ext.toUpperCase() }),
     f.ext === "3mf" ? famBadge(f.printer_family, f.printer_source === "name") : null,
-    el("span", { text: [f.ext === "3mf" && f.plates ? `${f.plates} plate${f.plates > 1 ? "s" : ""}` : null, fmtSize(f.size)].filter(Boolean).join(" · ") }));
+    el("span", { text: [f.ext === "3mf" && f.plates ? `${f.plates} plate${f.plates > 1 ? "s" : ""}` : null, fmtSize(f.size), ...dateText(f.mtime)].filter(Boolean).join(" · ") }));
   return el("li", {}, el("div", { class: "trow" },
     el("span"), pic,
     el("span", { class: "tname" }, el("b", { text: f.name, title: `${f.name}: details`, onclick: () => showFile(f.id) }), meta),
@@ -1128,7 +1141,7 @@ async function showTree() {
   let r;
   try { r = await api("api/tree"); } catch (e) { toast(e.message); return; }
   if (VIEW !== "list" || $("q").value.trim()) return;
-  const rows = r.folders.map(treeFolderRow);
+  const rows = ordered(r.folders, "newest").map(treeFolderRow);
   $("tree").replaceChildren(...rows);
   $("summary").replaceChildren(rows.length ? "Scan folders" : "");
   $("empty").hidden = rows.length > 0;
@@ -1170,7 +1183,7 @@ function init() {
     b.setAttribute("aria-pressed", String(b.dataset.view === VIEW));
     b.addEventListener("click", () => setView(b.dataset.view, { path: b.dataset.view === "folders" ? folderPath : null }));
   }
-  const more = pfMore($("phMore"), [$("viewSeg"), $("family"), $("ext"), $("kind"), $("sort"), $("statusBtn")], { title: "View and filter" });
+  const more = pfMore($("phMore"), [$("viewSeg"), $("family"), $("ext"), $("kind"), $("sort"), $("order"), $("statusBtn")], { title: "View and filter" });
   $("viewSeg").addEventListener("click", (e) => { if (e.target.closest("button")) more.close(); });
   $("searchForm").addEventListener("submit", (e) => { e.preventDefault(); runSearch(); });
   $("q").addEventListener("input", () => { clearTimeout(debounce); debounce = setTimeout(runSearch, 250); });
@@ -1178,6 +1191,12 @@ function init() {
   $("ext").addEventListener("change", runSearch);
   $("kind").addEventListener("change", runSearch);
   $("sort").addEventListener("change", runSearch);
+  try { $("order").value = localStorage.getItem("pl.order") || "name"; } catch { /* private mode */ }
+  if (!$("order").value) $("order").value = "name";
+  $("order").addEventListener("change", () => {
+    try { localStorage.setItem("pl.order", $("order").value); } catch { /* private mode */ }
+    refresh();
+  });
   $("moreBtn").addEventListener("click", loadMore);
   new IntersectionObserver((es) => { if (es.some((e) => e.isIntersecting)) loadMore(); },
     { rootMargin: "800px 0px" }).observe($("more"));
