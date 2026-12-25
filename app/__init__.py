@@ -1,2 +1,2 @@
 """PrintLibrary (PL): find and organize 3MF/STL model files."""
-__version__ = "0.9.1"
+__version__ = "0.10.0"

@@ -81,6 +81,25 @@ def test_zip_popup_never_scrolls_sideways_and_copies_the_folder(screen, w, h):
     assert problems == [] and s.errors == [], "\n".join(problems + s.errors)
 
 
+def test_phone_has_one_line_of_tools(screen):
+    s = screen(390, 844, True, "models").open()
+    f = s.frame
+    assert f.is_visible("#q") and f.is_visible("#phMore") and not any(f.is_visible(x) for x in ("#family", "#sort", "#viewSeg", "#moreDot"))
+    s.press("#phMore")
+    d = f.query_selector("dialog.pf-more")
+    assert all(f.is_visible(x) for x in ("#family", "#ext", "#sort", "#viewSeg")) and _fits(s, d) == []
+    f.select_option("#ext", "stl")
+    s.press(".pf-more .sheet-head button")
+    s.page.wait_for_timeout(400)
+    assert f.is_visible("#moreDot") and "1 filter on" in f.get_attribute("#phMore", "aria-label")
+    s.press("#phMore")
+    s.press('#viewSeg [data-view="folders"]')
+    assert not f.is_visible(".pf-more") and f.is_visible("#tree, #crumbs, #results") and s.errors == []
+    s.page.set_viewport_size({"width": 1440, "height": 900})
+    s.page.wait_for_timeout(300)
+    assert f.is_visible(".top #viewSeg") and not f.is_visible("#phMore")
+
+
 TABBABLE = """[...document.querySelectorAll('a[href], button, input, select, textarea, [tabindex]')]
   .filter(e => !e.disabled && e.tabIndex >= 0 && !e.closest('[hidden], dialog:not([open]), [inert]')
      && getComputedStyle(e).visibility !== 'hidden' && e.getClientRects().length && e.offsetParent !== null
