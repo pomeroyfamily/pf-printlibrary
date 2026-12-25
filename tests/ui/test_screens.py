@@ -100,6 +100,72 @@ def test_phone_has_one_line_of_tools(screen):
     assert f.is_visible(".top #viewSeg") and not f.is_visible("#phMore")
 
 
+@pytest.mark.parametrize("w,h", [WIDTHS[0], WIDTHS[3]], ids=["desktop", "phone"])
+def test_folders_sort_by_name_and_age(screen, w, h):
+    """Danny, 2026-12-24: "I want sorting here. Name/age"."""
+    s = screen(w, h, True, "folders").open()
+    f = s.frame
+    s.press("#results .folder-card:first-child")
+    s.page.wait_for_timeout(500)
+    phone, names = f.is_visible("#phMore"), lambda: f.locator("#results .card-link").all_inner_texts()   # noqa: E731
+    ages = "() => PL_TEST = [...document.querySelectorAll('#results .folder-card .count')].map((e) => Date.parse(e.textContent.split(' · ').pop()))"
+    a_z = names()
+    folders = f.locator("#results .folder-card").count()
+    assert a_z[:folders] == sorted(a_z[:folders], key=str.lower)
+
+    def by(v):
+        if phone:
+            s.press("#phMore")
+        f.select_option("#order", v)
+        if phone:
+            s.press(".pf-more .sheet-head button")
+        s.page.wait_for_timeout(500)
+    by("name-")
+    assert names()[:folders] == a_z[:folders][::-1]
+    by("new")
+    new = f.evaluate(ages)
+    assert new == sorted(new, reverse=True)
+    by("old")
+    old = f.evaluate(ages)
+    assert old == sorted(old) and s.check() == []
+    s.page.reload()                                       # remembered
+    s.page.wait_for_timeout(800)
+    assert s.frame.input_value("#order") == "old" and s.errors == []
+
+
+@pytest.mark.parametrize("w,h", [WIDTHS[0], WIDTHS[3]], ids=["desktop", "phone"])
+def test_search_inside_a_folder(screen, w, h):
+    """Danny, 2026-12-24: "search in the view that searches that folder and all subfolders"."""
+    s = screen(w, h, True, "folders").open()
+    f = s.frame
+    for _ in range(2):
+        s.press("#results .folder-card:first-child")
+        s.page.wait_for_timeout(500)
+    here = f.locator("#crumbs button").last.inner_text()
+    assert here in f.get_attribute("#q", "placeholder")
+    f.fill("#q", "e")
+    f.fill("#q", "owl")
+    s.page.wait_for_timeout(900)
+    count = lambda: int(f.locator("#summary b").first.inner_text()) if f.locator("#summary b").count() else 0   # noqa: E731
+    inside = count()
+    assert f.is_visible("#crumbs") and f.is_visible("#searchAll") and s.check() == []
+    s.page.reload()                                        # the address keeps the folder and the search
+    s.page.wait_for_timeout(1200)
+    f = s.frame
+    assert f.input_value("#q") == "owl" and f.locator("#crumbs button").last.inner_text() == here and count() == inside
+    s.press("#searchAll")
+    s.page.wait_for_timeout(600)
+    assert count() > inside and not f.is_visible("#crumbs") and not f.is_visible("#searchAll")
+    f.fill("#q", "")
+    s.page.wait_for_timeout(900)
+    assert f.locator("#crumbs button").last.inner_text() == here and f.locator("#results .folder-card, #results .file-card").count()   # back in the folder
+    f.fill("#q", "owl")
+    s.page.wait_for_timeout(900)
+    s.press("#crumbs button:first-child")                  # a crumb leaves the search
+    s.page.wait_for_timeout(600)
+    assert f.input_value("#q") == "" and "designer" in f.get_attribute("#q", "placeholder") and s.errors == []
+
+
 TABBABLE = """[...document.querySelectorAll('a[href], button, input, select, textarea, [tabindex]')]
   .filter(e => !e.disabled && e.tabIndex >= 0 && !e.closest('[hidden], dialog:not([open]), [inert]')
      && getComputedStyle(e).visibility !== 'hidden' && e.getClientRects().length && e.offsetParent !== null

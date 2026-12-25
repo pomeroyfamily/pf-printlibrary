@@ -139,12 +139,16 @@ def filter_kind(db: Database, groups: list[dict], kind: str | None) -> list[dict
 
 def search(db: Database, vocab: Vocabulary, q: str, *, include_missing: bool = False,
            family: str | None = None, ext: str | None = None, kind: str | None = None,
-           offset: int = 0, limit: int = 60) -> dict:
+           under: str | None = None, offset: int = 0, limit: int = 60) -> dict:
     qwords = names.words(q)
     if not qwords:
         return {"query": q, "groups": [], "total_files": 0, "corrected": None}
 
     aliases = db.get_settings().get("search_aliases")
+
+    # `under`: only files in this folder (its path on the server) and every folder below it
+    pre = under.rstrip("/") + "/" if under else ""
+    inside = {r["id"] for r in db.query("SELECT id FROM files WHERE substr(path, 1, ?) = ?", (len(pre), pre))} if pre else None
 
     def find(words: list[str]) -> tuple[dict[int, int], set[int], list[list[str]]]:
         """tier per file id, ids found only through tags, and the shortcut forms that were searched."""
@@ -167,6 +171,8 @@ def search(db: Database, vocab: Vocabulary, q: str, *, include_missing: bool = F
                     tier[h.id] = min(tier[h.id], t)
                     if h.id not in alt_tag_only:
                         tag_only.discard(h.id)
+        if inside is not None:
+            tier = {i: t for i, t in tier.items() if i in inside}
         return tier, tag_only, alts
 
     tier, tag_only, alts = find(qwords)

@@ -24,7 +24,7 @@ def folder(db: Database, path: str = "") -> dict:
     """path = server path of a folder ('' = the top: every scan folder)."""
     show_other = bool(db.get_settings().get("show_other_files"))
     ext_sql = "" if show_other else f"AND {MODEL_SQL}"
-    counts = db.query(f"SELECT root, folder, count(*) AS n FROM files WHERE status='ok' {ext_sql} "
+    counts = db.query(f"SELECT root, folder, count(*) AS n, max(mtime) AS newest FROM files WHERE status='ok' {ext_sql} "
                       "GROUP BY root, folder")
     roots = sorted({r["root"] for r in counts} | set(db.get_settings().get("scan_roots") or []))
 
@@ -44,12 +44,17 @@ def folder(db: Database, path: str = "") -> dict:
                 children[rest.split("/", 1)[0]] = children.get(rest.split("/", 1)[0], 0) + r["n"]
         return total, children
 
+    def newest(root: str, rel: str) -> float | None:
+        """date of the newest file under root/rel (all depths)"""
+        return max((r["newest"] for r in counts if r["root"] == root and
+                    (not rel or r["folder"] == rel or r["folder"].startswith(rel + "/"))), default=None)
+
     if not path:
         folders = []
         for root in roots:
             n, kids = tally(root, "")
             folders.append({"name": os.path.basename(root.rstrip("/")) or root, "path": root,
-                            "files": n, "folders": len(kids)})
+                            "files": n, "folders": len(kids), "newest": newest(root, "")})
         return {"path": "", "crumbs": [], "folders": folders, "files": []}
 
     root = next((r for r in sorted(roots, key=len, reverse=True) if _rel(r, path) is not None), None)
@@ -62,7 +67,7 @@ def folder(db: Database, path: str = "") -> dict:
         child_rel = f"{rel}/{name}" if rel else name
         _, grand = tally(root, child_rel)
         sub.append({"name": name, "path": f"{root.rstrip('/')}/{child_rel}", "files": kids[name],
-                    "folders": len(grand)})
+                    "folders": len(grand), "newest": newest(root, child_rel)})
     rows = db.query(f"SELECT * FROM files WHERE status='ok' AND root=? AND folder=? {ext_sql} ORDER BY name COLLATE NOCASE",
                     (root, rel))
     # breadcrumbs: the scan folder, then each folder below it

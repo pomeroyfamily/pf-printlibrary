@@ -50,6 +50,13 @@
         <option value="name">Name A–Z</option>
         <option value="folder">By folder</option>
       </select>
+      <!-- Folders and List: by name or by the date of the newest file -->
+      <select id="order" class="tool-btn" aria-label="Sort folders" hidden>
+        <option value="name">Name A–Z</option>
+        <option value="name-">Name Z–A</option>
+        <option value="new">Newest first</option>
+        <option value="old">Oldest first</option>
+      </select>
       <!-- phones: the search box and this; the views and the lists above are behind it (pfMore) -->
       <button type="button" class="btn pf-morebtn" id="phMore" aria-label="View and filter"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 7h16M7 12h10M10 17h4"/></svg><span>Filter</span><span class="pf-dot" id="moreDot" hidden></span></button>
     </form>
