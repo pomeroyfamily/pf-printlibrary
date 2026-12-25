@@ -5,7 +5,7 @@ per-printer versions of each model together, and opens them in the right slicer 
 
 Sibling of [PF PrintFloor](https://github.com/pomeroyfamily/pf-printfloor) and Print Queue.
 
-## What it does (v0.1)
+## What it does
 
 - **Search that finds things.** Any part of a name works: `coon` finds `something_something_raccoon.3mf`. Typos
   are caught (`racoon` → raccoon). Searching `dice tower` shows dice towers only, not display towers; `tower`
@@ -18,12 +18,14 @@ Sibling of [PF PrintFloor](https://github.com/pomeroyfamily/pf-printfloor) and P
 - **Edited files show what's different:** plates, colours, print settings, and the file they were built from
   (when the slicer recorded it).
 - **Open in slicer / Show in folder** from the browser on your Windows PCs (with the small helper below).
-  Phones get Copy path and Download.
+  Everywhere else: Copy path, Copy folder path and Download.
 - **Never changes your files.** Model folders are mounted read-only. Files that disappear are marked missing;
   a share that's offline is left alone.
 
-Coming next: AI descriptions of every model picture (so "dice tower" finds `DT_v3_final.3mf`), matching STLs to
-the 3MFs they belong to by their shape, and an organize mode.
+Also: a 3D view, what's inside ZIPs, duplicates by shape, and AI descriptions of every picture (so "dice tower" finds
+`DT_v3_final.3mf`); see below. On a phone, search stays at the top and **Filter** holds the views, printer, file type and sort.
+
+Not there yet: matching STLs to the 3MFs they belong to, and an organize mode.
 
 ## Install on TrueNAS
 

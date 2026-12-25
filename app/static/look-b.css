@@ -48,3 +48,12 @@
 :root[data-look="b"].pl-set #settings > .sheet-head, :root[data-look="b"].pl-set #settings .save-row, :root[data-look="b"].pl-set #settings .sec[hidden] { display: none; }
 :root[data-look="b"].pl-set #settings .sheet-body { max-height: none; overflow: visible; padding: 14px 18px; }
 :root:root:root[data-look="b"].pl-set #settings .sec { margin: 0; padding: 0; border: 0; background: none; }
+
+/* phones: one line, the search box and Filter */
+@media (max-width: 760px) {
+  :root:root:root[data-look="b"] .top .tools { display: flex; flex-wrap: nowrap; gap: 8px; }
+  :root:root:root[data-look="b"] .top .tools .search { flex: 1 1 0; min-width: 0; }
+  :root:root:root[data-look="b"] .top-corner:not(:has(*)), :root:root:root[data-look="b"] .top-actions:not(:has(> :not([hidden]))) { display: none; }
+  :root:root:root[data-look="b"] .pf-more select:not([hidden]) { display: block; width: 100%; min-height: 44px; padding: 0 12px; font-size: 16px; }
+  :root:root:root[data-look="b"] .pf-more .live-read { justify-content: flex-start; }
+}

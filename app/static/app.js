@@ -601,6 +601,9 @@ async function runSearch() {
   const family = $("family").value, ext = $("ext").value, sort = $("sort").value, kind = $("kind").value;
   const key = JSON.stringify([q, family, ext, sort, kind]);
   lastQuery = key;
+  const on = [family, ext, kind].filter(Boolean).length;
+  $("moreDot").hidden = !on;
+  $("phMore").setAttribute("aria-label", on ? `View and filter (${on} filter${on === 1 ? "" : "s"} on)` : "View and filter");
   if (!q && VIEW !== "models") { refresh(); return; }
   $("sort").hidden = !!q;   // search results are ordered by how well they match
   $("results").hidden = false; $("tree").hidden = true; $("crumbs").hidden = true;
@@ -1167,6 +1170,8 @@ function init() {
     b.setAttribute("aria-pressed", String(b.dataset.view === VIEW));
     b.addEventListener("click", () => setView(b.dataset.view, { path: b.dataset.view === "folders" ? folderPath : null }));
   }
+  const more = pfMore($("phMore"), [$("viewSeg"), $("family"), $("ext"), $("kind"), $("sort"), $("statusBtn")], { title: "View and filter" });
+  $("viewSeg").addEventListener("click", (e) => { if (e.target.closest("button")) more.close(); });
   $("searchForm").addEventListener("submit", (e) => { e.preventDefault(); runSearch(); });
   $("q").addEventListener("input", () => { clearTimeout(debounce); debounce = setTimeout(runSearch, 250); });
   $("family").addEventListener("change", runSearch);
