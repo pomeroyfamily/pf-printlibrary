@@ -37,6 +37,39 @@ def test_normalize_stem_strips_printer_and_copies():
     assert names.normalize_stem("Cafe_Sign.stl") == "cafe sign"  # short hex-looking words stay
 
 
+def test_one_model_made_for_many_printers():
+    """The names in a real folder of files for every printer (2026-12-27): all one model."""
+    printers = ["Anycubic Kobra 3", "Anycubic Kobra 3 Max", "Anycubic Kobra S1", "Anycubic Kobra S1 Max", "Anycubic Kobra X",
+                "Bambu Lab A1", "Bambu Lab A1 mini", "Bambu Lab H2C", "Bambu Lab H2D", "Bambu Lab H2D Pro", "Bambu Lab H2S", "Bambu Lab H3C",
+                "Bambu Lab P1S", "Bambu Lab P2S", "Bambu Lab X1 Carbon", "Bambu Lab X2D", "Creality Hi", "Creality K1C CFS", "Creality K2 Plus",
+                "Creality K2 Pro", "Creality K2 SE", "Elegoo Centauri Carbon", "Flashforge AD5X", "Flashforge Creator 5", "Flashforge Creator 5 Pro",
+                "Prusa Core One INDX 4T", "Prusa Core One INDX 8T", "Prusa MMU3", "Prusa XL", "QIDI Max4", "QIDI Plus4", "QIDI Q2", "Qidi Q2C",
+                "Qidi X-Max 4", "Snapmaker U1", "WonderMaker ZR Ultra S"]
+    title = "The GraveClasp Revenants - Unicorn Graveyard"
+    for p in printers:
+        for name in (f"{p} - {title}.3mf", f"{title} - {p}.3mf"):
+            assert names.normalize_stem(name) == "the graveclasp revenants unicorn graveyard", name
+            assert names.family_from_name(name).lower() == p.split()[0].lower(), name
+
+
+def test_a_model_named_after_a_printer_keeps_its_name():
+    assert names.normalize_stem("Bambu Lab Poop Chute - v2.3mf") == "lab poop chute v2"
+    assert names.normalize_stem("Prusa XL.3mf") == "prusa xl"                       # nothing else to go by
+    assert names.normalize_stem("Prusa Keychain - Large.stl") == "prusa keychain large"
+    assert names.normalize_stem("Dragon - Max.3mf") != names.normalize_stem("Dragon - Mini.3mf")
+
+
+def test_new_naming_rules_reach_files_already_in_the_library(tmp_path):
+    from app.db import Database
+    db = Database(tmp_path / "x.db")
+    for i, p in enumerate(("Prusa XL", "Bambu Lab A1 mini")):
+        db.execute("INSERT INTO files(path, root, folder, name, ext, size, mtime, stem, status, first_seen, last_seen) "
+                   "VALUES(?, '/m', 'fox', ?, '3mf', 1, 1, 'old', 'ok', 1, 1)", (f"/m/fox/{i}", f"{p} - Fox.3mf"))
+    assert db.refresh_stems(names.VERSION, names.normalize_stem, names.family_from_name) == 2
+    assert [(r["stem"], r["printer_family"]) for r in db.query("SELECT * FROM files ORDER BY id")] == [("fox", "Prusa"), ("fox", "Bambu")]
+    assert db.refresh_stems(names.VERSION, names.normalize_stem, names.family_from_name) == 0
+
+
 def test_families():
     assert names.family_from_model("Bambu Lab X1 Carbon") == "Bambu"
     assert names.family_from_model("Elegoo Centauri Carbon") == "Elegoo"
