@@ -65,7 +65,7 @@ class TagsIn(BaseModel):
 def create_app(cfg: Config | None = None) -> FastAPI:
     cfg = cfg or load_config()
     db = Database(cfg.db_path)
-    db.refresh_stems(names.VERSION, names.normalize_stem)
+    db.refresh_stems(names.VERSION, names.normalize_stem, names.family_from_name)
     scanner = Scanner(db, cfg.thumbs_dir, workers=cfg.scan_workers)
     auto = AutoScan(db, scanner)
     vocab = Vocabulary(db)

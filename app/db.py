@@ -142,7 +142,7 @@ class Database:
     def transaction(self):
         return _Tx(self)
 
-    def refresh_stems(self, version: int, normalize) -> int:
+    def refresh_stems(self, version: int, normalize, family) -> int:
         """Recompute grouping names after the naming rules change (no rescan needed)."""
         row = self.one("SELECT value FROM meta WHERE key='stem_version'")
         if row and row["value"] == str(version):
@@ -150,6 +150,9 @@ class Database:
         rows = self.query("SELECT id, name FROM files")
         with self.transaction():
             self.conn.executemany("UPDATE files SET stem=? WHERE id=?", [(normalize(r["name"]), r["id"]) for r in rows])
+            unknown = self.query("SELECT id, name FROM files WHERE ext='3mf' AND printer_family IS NULL")
+            self.conn.executemany("UPDATE files SET printer_family=?, printer_source='name' WHERE id=?",
+                                  [(fam, r["id"]) for r in unknown if (fam := family(r["name"]))])
             self.execute("INSERT INTO meta(key, value) VALUES('stem_version', ?) "
                          "ON CONFLICT(key) DO UPDATE SET value=excluded.value", (str(version),))
         return len(rows)
