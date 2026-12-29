@@ -287,3 +287,36 @@ def test_big_library_fits_and_stays_quick(screen, big_apps, w, h):
         problems += s.errors
         s.close()
     assert problems == [], "\n".join(problems)
+
+
+@pytest.mark.parametrize("w,h", [WIDTHS[0], WIDTHS[3]], ids=["desktop", "phone"])
+@pytest.mark.parametrize("where", WHERE)
+def test_open_a_models_folder(screen, apps, where, w, h):
+    """Danny, 2026-12-28: "click on 'Open Folder' and it opens that folder in our own folder browser"."""
+    if where == "shell" and not apps["pf"]:
+        pytest.skip("no PrintFloor checkout")
+    s = screen(w, h, True, "models", shell=where == "shell").open()
+    f = s.frame
+    f.wait_for_selector("#results .card")
+    name = f.locator("#results .card h3").first.inner_text()
+    f.fill("#q", name)
+    s.page.wait_for_timeout(900)                          # it searches a moment after the typing stops
+    assert "q=" in f.evaluate("location.search")
+    s.press("#results > *:first-child")
+    path = f.locator("#modelBody .where").first.inner_text()
+    files = f.locator("#modelBody .files > li").count()
+    if where == "alone":
+        s.page.screenshot(path=f"/tmp/open-folder-{w}.png")
+    s.press("#modelBody .open-folder")
+    f.wait_for_selector("#crumbs button >> nth=1")
+    here = path.replace("\\", "/").rstrip("/").split("/")[-1]
+    assert f.locator("#crumbs button").last.inner_text() == here
+    assert f.locator("dialog[open]").count() == 0 and f.input_value("#q") == ""
+    assert f.locator("#results .file-card, #results .folder-card").count() >= min(files, 1)
+    assert f.get_attribute('#viewSeg [data-view="folders"]', "aria-pressed") == "true" and s.check() == []
+    if where == "alone":
+        s.page.screenshot(path=f"/tmp/opened-folder-{w}.png")
+    f.evaluate("history.back()")
+    s.page.wait_for_timeout(900)
+    assert f.input_value("#q") == name and f.locator("#results .card h3").count()
+    assert f.is_hidden("#crumbs") and s.errors == []

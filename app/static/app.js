@@ -478,6 +478,7 @@ function showModel(g) {
       where,
       g.families.length ? el("div", { class: "chips" }, g.families.map((f) => famBadge(f))) : null,
       el("div", { class: "row-actions" },
+        el("button", { type: "button", class: "btn sm open-folder", text: "Open folder", onclick: () => { $("modelDlg").close(); openFolder(g.root + (g.folder ? `/${g.folder}` : "")); } }),
         el("button", { type: "button", class: "btn sm copy-folder", text: "Copy folder path", onclick: () => copyText(folderText(g), "Folder path copied") }),
         searchFolder)),
     el("section", { class: "sec" },
@@ -956,6 +957,16 @@ function setView(v, { path = null, keepSearch = false } = {}) {
   if (path !== null) folderPath = path;
   refresh();
 }
+// From a model to its folder in the Folders view. The browser's Back goes back to what was there, search and all
+function openFolder(path) {
+  history.pushState(null, "", location.href);
+  setView("folders", { path });
+}
+window.addEventListener("popstate", () => {
+  const sp = new URLSearchParams(location.search);
+  $("q").value = sp.get("q") || "";
+  setView(sp.get("view") || "models", { path: sp.get("path") || "", keepSearch: true });
+});
 function refresh() {
   const models = VIEW === "models" || !!$("q").value.trim();
   for (const id of ["family", "ext", "kind"]) $(id).hidden = !models;
