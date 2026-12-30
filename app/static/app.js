@@ -1117,15 +1117,15 @@ function treeFolderRow(f) {
 }
 function treeFileRow(f) {
   const pics = plateImages(f);
-  const pic = pics.length ? el("img", { class: "tpic", src: `api/thumbs/${pics[0].thumb}`, alt: "", loading: "lazy" })
-                          : el("span", { class: "tpic" });
+  const pic = pics.length ? el("button", { type: "button", class: "tpic", title: "See it bigger", "aria-label": `Picture of ${f.name}`, onclick: () => lightbox(pics, 0) },
+    el("img", { src: `api/thumbs/${pics[0].thumb}`, alt: "", loading: "lazy" })) : el("span", { class: "tpic" });
   const row = fileRow(f);  // reuse buttons from the file rows
   const acts = row.querySelector(".acts");
   const meta = el("span", {},
     el("span", { class: `ext e${f.ext}`, text: f.ext.toUpperCase() }),
     f.ext === "3mf" ? famBadge(f.printer_family, f.printer_source === "name") : null,
     el("span", { text: [f.ext === "3mf" && f.plates ? `${f.plates} plate${f.plates > 1 ? "s" : ""}` : null, fmtSize(f.size), ...dateText(f.mtime)].filter(Boolean).join(" · ") }));
-  return el("li", {}, el("div", { class: "trow" },
+  return el("li", {}, el("div", { class: "trow file-row" },
     el("span"), pic,
     el("span", { class: "tname" }, el("b", { text: f.name, title: `${f.name}: details`, onclick: () => showFile(f.id) }), meta),
     acts));

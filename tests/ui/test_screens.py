@@ -377,3 +377,22 @@ def test_a_queue_app_with_rolls_brings_its_picker(screen, apps):
     s.frame.locator("text=Saved for this model").wait_for()
     assert sent == [("PUT", {"pasted": s.frame.get_attribute("#modelDlg .rp", "data-path"), "rolls": [{"hex": "#ff0000", "key": "a"}]})] and sent[0][1]["pasted"].startswith("Y:")
     assert s.errors == []
+
+
+@pytest.mark.parametrize("w,h", [(1280, 900), (390, 844)])
+def test_pictures_in_the_list_can_be_seen(screen, w, h):
+    """40 px, and dark models on a dark page (2026-12-30: "I want to be able to see the thumbnails better")."""
+    s = screen(w, h, dark=True, view="list").open()
+    for _ in range(6):                                             # open every folder
+        if not s.frame.evaluate("() => { const l = [...document.querySelectorAll('#tree .caret[aria-expanded=false]')]; l.forEach((c) => c.click()); return l.length; }"):
+            break
+        s.page.wait_for_timeout(400)
+    pic = s.frame.locator("#tree button.tpic").first
+    pic.scroll_into_view_if_needed()
+    box = pic.bounding_box()
+    assert box["width"] == box["height"] >= 72 and s.check() == []
+    if os.environ.get("SHOTS"):
+        s.page.screenshot(path=f"{os.environ['SHOTS']}/pl-list-{w}.png")
+    pic.click()
+    s.frame.locator("dialog[open] img").first.wait_for()
+    assert s.errors == []
