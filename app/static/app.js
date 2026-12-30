@@ -97,6 +97,29 @@ function toQueue(f) {
   for (const d of document.querySelectorAll("dialog[open]")) d.close();
   window.top.pfShell.open("queue", "#/new?" + new URLSearchParams({ path: f.pc_path, name }).toString());
 }
+// A queue app that knows which filament rolls there are brings its own picker for a file's colors (static/rollpick.js, POST/PUT
+// api/pq/rolls): what's picked here is filled in each time the model is queued. One that doesn't: nothing shows.
+let rollPicker = null;
+function rollsFor(sec, f) {
+  sec.hidden = true;
+  if (!canQueue() || !f?.pc_path || f.status === "missing" || !["3mf", "stl", "obj"].includes(f.ext)) { sec.at?.clear(); return; }
+  const base = `${window.top.location.origin}/queue/`;
+  rollPicker ??= new Promise((ok) => {
+    const s = el("script", { src: `${base}static/rollpick.js` });
+    s.onload = () => ok(window.pfRolls); s.onerror = () => { rollPicker = null; ok(null); };
+    document.head.append(el("link", { rel: "stylesheet", href: `${base}static/rollpick.css` }), s);
+  });
+  sec.file = f;
+  rollPicker.then((pick) => {
+    if (!pick || sec.file !== f) return;
+    let last = Promise.resolve();                              // one after the other, so the newest choice is the one that stays
+    sec.at = pick(sec, { base, saved: (rolls) => {
+      last = last.then(() => api(`${base}api/pq/rolls`, { method: "PUT", body: JSON.stringify({ pasted: f.pc_path, rolls }) }))
+        .then(() => toast("Saved for this model"), () => toast("Couldn't save that. Try again."));
+    } });
+    sec.at.load(f.pc_path);
+  });
+}
 function slicerNames() {
   const m = (SETTINGS && SETTINGS.slicer_for_family) || {};
   return [...new Set(Object.values(m).filter(Boolean))];
@@ -455,6 +478,7 @@ function showModel(g) {
     if (selected) selected.classList.remove("selected");
     selected = li; li.classList.add("selected");
     cur = f;
+    rollsFor(rollSec, f);
     curMember = null;
     v.set([...plateImages(f), ...compPics]);
     pictureOf.textContent = f.name;
@@ -470,7 +494,7 @@ function showModel(g) {
     }
     applyMode();
   };
-  const pictureOf = el("p", { class: "picture-of" });
+  const pictureOf = el("p", { class: "picture-of" }), rollSec = el("section", { class: "sec rp" });
   const rows = g.files.map((f) => fileRow(f, select));
   $("modelBody").replaceChildren(
     el("div", { class: "sec" }, modeSeg, v, p3.wrap, p3.info, pictureOf, tagsBlock(g, { editable: true }), aiFacts(g.ai)),
@@ -481,6 +505,7 @@ function showModel(g) {
         el("button", { type: "button", class: "btn sm open-folder", text: "Open folder", onclick: () => { $("modelDlg").close(); openFolder(g.root + (g.folder ? `/${g.folder}` : "")); } }),
         el("button", { type: "button", class: "btn sm copy-folder", text: "Copy folder path", onclick: () => copyText(folderText(g), "Folder path copied") }),
         searchFolder)),
+    rollSec,
     el("section", { class: "sec" },
       el("h3", { text: `${g.files.length} file${g.files.length > 1 ? "s" : ""}` }),
       el("ul", { class: "files" }, rows)));
@@ -709,7 +734,9 @@ async function showFile(id) {
   if (plateImages(f).length) { const v = viewer("cover big"); v.set(plateImages(f)); body.push(el("div", { class: "sec" }, v)); }
   if (f.ai) body.push(el("div", { class: "sec" }, tagsBlock({ ai: f.ai, files: [f] }), aiFacts(f.ai),
     f.ai.model_name ? el("p", { class: "ai-by", text: `Description and tags by ${f.ai.model_name}${f.ai.mine.length ? " · dashed tags added by you" : ""}` }) : null));
-  body.push(acts, dl);
+  const rollSec = el("section", { class: "sec rp" });
+  body.push(acts, rollSec, dl);
+  rollsFor(rollSec, f);
   if (f.copies_at.length) {
     body.push(el("section", { class: "sec" },
       el("h3", { text: `Same file in ${f.copies_at.length} other place${f.copies_at.length > 1 ? "s" : ""}` }),

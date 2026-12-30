@@ -354,3 +354,26 @@ def test_open_a_models_folder(screen, apps, where, w, h):
     s.page.wait_for_timeout(900)
     assert f.input_value("#q") == name and f.locator("#results .card h3").count()
     assert f.is_hidden("#crumbs") and s.errors == []
+
+
+def test_a_queue_app_with_rolls_brings_its_picker(screen, apps):
+    """What it draws is its own; here only: it's asked for this file, a choice is sent, and without such an app nothing shows."""
+    s = screen(1280, 900, shell=True).open()
+    s.frame.evaluate("() => runSearch()")
+    s.frame.wait_for_selector(".card, .model", timeout=10000)
+    sent = []
+    fake = """window.pfRolls = (el, o) => ({ clear() {}, load(p) { el.hidden = false; el.innerHTML = '<button type="button" class="btn sm">Pick</button>';
+              el.dataset.path = p; el.firstChild.onclick = () => o.saved([{ hex: "#ff0000", key: "a" }]); } });"""
+    s.page.route("**/queue/static/rollpick.js", lambda r: r.fulfill(body=fake, content_type="text/javascript"))
+    s.page.route("**/queue/static/rollpick.css", lambda r: r.fulfill(body="", content_type="text/css"))
+    s.page.route("**/queue/api/pq/rolls", lambda r: (sent.append((r.request.method, r.request.post_data_json)), r.fulfill(json={}))[-1])
+    show = "async (n) => { const r = await (await fetch('api/search?q=Owl')).json(); showModel(r.groups.find((g) => g.files.some((f) => f.ext === '3mf'))); }"
+    s.frame.evaluate(show)
+    assert not s.frame.is_visible("#modelDlg .rp")
+    s.frame.evaluate("document.querySelector('#modelDlg').close()")
+    s.page.evaluate("() => { const was = pfShell.apps; pfShell.apps = () => [...was(), { key: 'queue', name: 'Queue' }]; }")
+    s.frame.evaluate(show)
+    s.frame.click("#modelDlg .rp button")
+    s.frame.locator("text=Saved for this model").wait_for()
+    assert sent == [("PUT", {"pasted": s.frame.get_attribute("#modelDlg .rp", "data-path"), "rolls": [{"hex": "#ff0000", "key": "a"}]})] and sent[0][1]["pasted"].startswith("Y:")
+    assert s.errors == []
