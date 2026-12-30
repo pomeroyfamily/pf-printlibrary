@@ -316,6 +316,20 @@ def test_browse_pages_through_everything(client, library):
     assert titles == sorted(titles)
 
 
+def test_browse_one_folder_and_all_below_it(client, library):
+    make_3mf(library / "3DPrint" / "Patreon2" / "other.3mf", "Bambu Lab H2C")      # a name that starts the same isn't in it
+    scan(client, ["Y:\\"])
+    top = client.get("/api/tree").json()["folders"][0]["path"].rstrip("/")
+    path = f"{top}/3DPrint/Patreon"
+    names = lambda **p: sorted(f["name"] for g in client.get("/api/browse", params={"under": path, **p}).json()["groups"] for f in g["files"])      # noqa: E731
+    disk = sorted(p.name for p in (library / "3DPrint" / "Patreon").rglob("*.*") if p.is_file())
+    all_of = client.get("/api/browse", params={"under": path}).json()
+    assert all_of["total_files"] == client.get("/api/tree", params={"path": path}).json()["total"] == 5
+    assert set(names()) <= set(disk) and "other.3mf" not in names()
+    assert names(ext="3mf") == [n for n in names() if n.endswith(".3mf")] != []
+    assert client.get("/api/browse").json()["total_files"] > 5                         # and without a folder: everything, still
+
+
 def test_folder_tree_drills_down(client, library):
     scan(client, ["Y:\\3DPrint"])
     top = client.get("/api/tree").json()

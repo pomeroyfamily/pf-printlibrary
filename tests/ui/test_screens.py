@@ -166,6 +166,40 @@ def test_search_inside_a_folder(screen, w, h):
     assert f.input_value("#q") == "" and "designer" in f.get_attribute("#q", "placeholder") and s.errors == []
 
 
+@pytest.mark.parametrize("w,h", [WIDTHS[0], WIDTHS[3]], ids=["desktop", "phone"])
+def test_everything_inside_a_folder(screen, w, h):
+    """Danny, 2026-12-29: "I wanted to see all of the 3mf files (or any other files) in the folder and subfolders"."""
+    s = screen(w, h, True, "folders").open()
+    f = s.frame
+    s.press("#results .folder-card:first-child")
+    s.page.wait_for_timeout(600)
+    here = f.locator("#crumbs button").last.inner_text()
+    n = int("".join(c for c in f.inner_text("#showInside") if c.isdigit()))
+    s.press("#showInside")
+    s.page.wait_for_timeout(700)
+    counts = lambda: [int(x.replace(",", "")) for x in f.locator("#summary b").all_inner_texts()]      # noqa: E731
+    assert counts()[1] == n and f.locator("#results .folder-card").count() == 0 and f.locator("#crumbs button").last.inner_text() == here and s.check() == []
+    if os.environ.get("SHOTS"):
+        s.page.screenshot(path=f"{os.environ['SHOTS']}/pl-inside-{w}.png")
+    f.eval_on_selector("#ext", "(e) => { e.value = '3mf'; e.dispatchEvent(new Event('change')); }")
+    s.page.wait_for_timeout(700)
+    only = counts()[1]
+    assert 0 < only < n
+    s.page.reload()                                        # the address keeps it
+    s.page.wait_for_timeout(1200)
+    f = s.frame
+    assert counts()[1] == n and f.is_visible("#showFolders")
+    f.fill("#q", "owl")
+    s.page.wait_for_timeout(900)
+    assert f.is_visible("#searchAll") and not f.is_visible("#showFolders")
+    f.fill("#q", "")
+    s.page.wait_for_timeout(900)
+    assert counts()[1] == n                                # back to everything inside
+    s.press("#showFolders")
+    s.page.wait_for_timeout(700)
+    assert f.locator("#results .folder-card").count() and f.is_visible("#showInside") and s.errors == []
+
+
 TABBABLE = """[...document.querySelectorAll('a[href], button, input, select, textarea, [tabindex]')]
   .filter(e => !e.disabled && e.tabIndex >= 0 && !e.closest('[hidden], dialog:not([open]), [inert]')
      && getComputedStyle(e).visibility !== 'hidden' && e.getClientRects().length && e.offsetParent !== null
