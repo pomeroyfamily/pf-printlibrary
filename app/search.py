@@ -345,17 +345,17 @@ _KEPT_LOCK = threading.Lock()
 
 
 def browse(db: Database, *, sort: str = "newest", family: str | None = None, ext: str | None = None,
-           kind: str | None = None, offset: int = 0, limit: int = 60) -> dict:
-    """Every model in the catalog, a page at a time. Grouping the whole catalog is the slow part, so the grouped list
+           kind: str | None = None, under: str | None = None, offset: int = 0, limit: int = 60) -> dict:
+    """Every model in the catalog, or in one folder and all below it (`under`), a page at a time. Grouping the whole catalog is the slow part, so the grouped list
     is kept until anything in the database changes (this one connection does all the writing)."""
-    key = (db.uid, sort, family, ext, kind)
+    key = (db.uid, sort, family, ext, kind, under)
     stamp = db.changes()                    # taken before reading: a change meanwhile makes the kept list old
     with _KEPT_LOCK:
         hit = _KEPT.get(key)
         if hit and hit[0] == stamp:
             _KEPT.move_to_end(key)
     if not hit or hit[0] != stamp:
-        hit = (stamp, _browse_all(db, sort, family, ext, kind))
+        hit = (stamp, _browse_all(db, sort, family, ext, kind, under))
         with _KEPT_LOCK:
             _KEPT[key] = hit
             _KEPT.move_to_end(key)
@@ -366,9 +366,10 @@ def browse(db: Database, *, sort: str = "newest", family: str | None = None, ext
     return {**whole, "groups": copy.deepcopy(whole["groups"][offset:offset + limit]), "offset": offset}
 
 
-def _browse_all(db: Database, sort: str, family: str | None, ext: str | None, kind: str | None) -> dict:
+def _browse_all(db: Database, sort: str, family: str | None, ext: str | None, kind: str | None, under: str | None = None) -> dict:
+    pre = under.rstrip("/") + "/" if under else ""
     only = "" if db.get_settings().get("show_other_files") else f"AND {MODEL_SQL}"
-    rows = db.query(f"SELECT * FROM files WHERE status='ok' {only}")
+    rows = db.query(f"SELECT * FROM files WHERE status='ok' {only} AND substr(path, 1, ?) = ?", (len(pre), pre))
     if family:
         rows = [r for r in rows if (r["printer_family"] or "").lower() == family.lower()]
     if ext:

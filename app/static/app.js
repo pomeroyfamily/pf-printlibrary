@@ -598,6 +598,7 @@ async function loadMore() {
 }
 
 // With a folder open, the search box searches that folder and every folder below it
+let inside = false;          // that folder shows every file in it and below it, instead of its folders
 let everywhere = false;      // "Search everything" was pressed, or the search came from somewhere else
 const scope = () => (VIEW === "folders" && folderPath && !everywhere ? folderPath : "");
 const scopeName = () => scope().replace(/\/+$/, "").split("/").pop();
@@ -608,21 +609,21 @@ function searchHint() {
 async function runSearch() {
   const q = $("q").value.trim();
   if (!q) everywhere = false;
-  const under = q ? scope() : "";
+  const all = !q && inside && !!scope(), under = q || all ? scope() : "";
   const family = $("family").value, ext = $("ext").value, sort = $("sort").value, kind = $("kind").value;
   const key = JSON.stringify([q, family, ext, sort, kind, under]);
   lastQuery = key;
   const on = [family, ext, kind].filter(Boolean).length;
   $("moreDot").hidden = !on;
   $("phMore").setAttribute("aria-label", on ? `View and filter (${on} filter${on === 1 ? "" : "s"} on)` : "View and filter");
-  if (!q && VIEW !== "models") { refresh(); return; }
+  if (!q && VIEW !== "models" && !all) { refresh(); return; }
   $("order").hidden = true;
   $("sort").hidden = !!q;   // search results are ordered by how well they match
   $("results").hidden = false; $("tree").hidden = true; $("dupes").hidden = true; $("crumbs").hidden = !under;
   for (const id of ["family", "ext", "kind"]) $(id).hidden = false;
   urlState();
   const url = q ? `api/search?${new URLSearchParams({ q, family, ext, kind, under })}`
-                : `api/browse?${new URLSearchParams({ sort, family, ext, kind })}`;
+                : `api/browse?${new URLSearchParams({ sort, family, ext, kind, under })}`;
   try {
     const r = await api(`${url}&offset=0&limit=${PAGE}`);
     if (under && $("crumbs").dataset.path !== under) drawCrumbs(await api(`api/tree?${new URLSearchParams({ path: under })}`));
@@ -640,7 +641,8 @@ async function runSearch() {
       $("emptyTitle").textContent = "Nothing cataloged yet";
       $("emptyText").textContent = EMPTY_HOW;
     }
-    $("summary").replaceChildren(...(r.groups.length ? summaryFor(r, q) : []), ...(under ? [r.groups.length ? ` in ${scopeName()} and its folders ` : "",
+    $("summary").replaceChildren(...(r.groups.length ? summaryFor(r, q) : []), ...(all ? [r.groups.length ? ` in ${scopeName()} and its folders ` : "",
+      el("button", { type: "button", class: "btn sm", id: "showFolders", text: "Show folders", onclick: () => { inside = false; refresh(); } })] : under ? [r.groups.length ? ` in ${scopeName()} and its folders ` : "",
       el("button", { type: "button", class: "btn sm", id: "searchAll", text: "Search everything", onclick: () => { everywhere = true; runSearch(); } })] : []));
     updateMore();
   } catch (e) { toast(e.message); }
@@ -954,7 +956,7 @@ function setView(v, { path = null, keepSearch = false } = {}) {
   try { localStorage.setItem("pl.view", v); } catch { /* private mode */ }
   for (const b of $("viewSeg").querySelectorAll("button")) b.setAttribute("aria-pressed", String(b.dataset.view === v));
   if (v !== "models" && !keepSearch) $("q").value = "";
-  if (path !== null) folderPath = path;
+  if (path !== null) { folderPath = path; inside = false; }
   refresh();
 }
 // From a model to its folder in the Folders view. The browser's Back goes back to what was there, search and all
@@ -965,10 +967,11 @@ function openFolder(path) {
 window.addEventListener("popstate", () => {
   const sp = new URLSearchParams(location.search);
   $("q").value = sp.get("q") || "";
-  setView(sp.get("view") || "models", { path: sp.get("path") || "", keepSearch: true });
+  folderPath = sp.get("path") || ""; inside = sp.get("all") === "1";
+  setView(sp.get("view") || "models", { keepSearch: true });
 });
 function refresh() {
-  const models = VIEW === "models" || !!$("q").value.trim();
+  const models = VIEW === "models" || !!$("q").value.trim() || (inside && !!scope());
   for (const id of ["family", "ext", "kind"]) $(id).hidden = !models;
   $("sort").hidden = !models || !!$("q").value.trim();
   searchHint();
@@ -991,6 +994,7 @@ function urlState() {
   if (q) p.set("q", q);
   if ((!q || scope()) && VIEW !== "models") p.set("view", VIEW);
   if ((!q || scope()) && VIEW === "folders" && folderPath) p.set("path", folderPath);
+  if (inside && scope()) p.set("all", "1");
   history.replaceState(null, "", p.toString() ? `?${p}` : location.pathname);
 }
 const countText = (f) => [f.folders ? `${f.folders} folder${f.folders > 1 ? "s" : ""}` : null,
@@ -1026,7 +1030,7 @@ function fileCard(f) {
       el("p", { class: "count", text: meta.join(" · ") })));
 }
 function drawCrumbs(r) {
-  const go = (path) => () => { $("q").value = ""; folderPath = path; refresh(); };
+  const go = (path) => () => { $("q").value = ""; folderPath = path; inside = false; refresh(); };
   const crumbs = [el("button", { type: "button", text: "Library", onclick: go("") })];
   for (const c of r.crumbs) {
     crumbs.push(el("span", { class: "sep", text: "›" }), el("button", { type: "button", text: c.name, title: c.pc_path || c.path, onclick: go(c.path) }));
@@ -1047,7 +1051,8 @@ async function showFolder(path) {
   $("results").replaceChildren(...inOrder(r, folderCard, fileCard));
   const nf = r.files.length, nd = r.folders.length;
   $("summary").replaceChildren(...(folderPath
-    ? [el("b", { text: String(nd) }), ` folder${nd === 1 ? "" : "s"} · `, el("b", { text: String(nf) }), ` file${nf === 1 ? "" : "s"} here`]
+    ? [el("b", { text: String(nd) }), ` folder${nd === 1 ? "" : "s"} · `, el("b", { text: String(nf) }), ` file${nf === 1 ? "" : "s"} here `,
+      nd ? el("button", { type: "button", class: "btn sm", id: "showInside", text: `Show all ${r.total.toLocaleString()} files inside`, onclick: () => { inside = true; refresh(); window.scrollTo(0, 0); } }) : ""]
     : [nd ? "Scan folders" : ""]));
   $("empty").hidden = nd + nf > 0;
   $("emptyTitle").textContent = folderPath ? "Nothing here" : "Nothing cataloged yet";
@@ -1208,6 +1213,7 @@ function init() {
   if (q) $("q").value = q;
   if (sp.get("view")) VIEW = sp.get("view");
   if (sp.get("path")) folderPath = sp.get("path");
+  inside = sp.get("all") === "1";
   if (!["models", "folders", "list", "dupes"].includes(VIEW)) VIEW = "models";
   for (const b of $("viewSeg").querySelectorAll("button")) {
     b.setAttribute("aria-pressed", String(b.dataset.view === VIEW));

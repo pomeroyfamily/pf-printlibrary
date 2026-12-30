@@ -170,9 +170,9 @@ def create_app(cfg: Config | None = None) -> FastAPI:
 
     @app.get("/api/browse")
     def api_browse(sort: str = "newest", family: str | None = None, ext: str | None = None, kind: str | None = None,
-                   offset: int = Query(0, ge=0), limit: int = Query(60, ge=1, le=200)):
+                   under: str = "", offset: int = Query(0, ge=0), limit: int = Query(60, ge=1, le=200)):
         res = browse(db, sort=sort, family=family or None, ext=ext or None, kind=kind or None,
-                     offset=offset, limit=limit)
+                     under=under or None, offset=offset, limit=limit)
         res["groups"] = decorate(res["groups"])
         return res
 
