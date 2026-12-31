@@ -81,6 +81,30 @@ def test_zip_popup_never_scrolls_sideways_and_copies_the_folder(screen, w, h):
     assert problems == [] and s.errors == [], "\n".join(problems + s.errors)
 
 
+def test_copy_buttons_give_the_folder_never_the_file(screen):
+    s = screen(1440, 900, True, "list").open()
+    f = s.frame
+    f.evaluate("""() => { Object.defineProperty(navigator, 'clipboard', {value: undefined, configurable: true});
+      document.addEventListener('copy', () => { window.copied = document.activeElement.value; }); }""")
+    for _ in range(6):                                             # open every folder
+        if not f.evaluate("() => { const l = [...document.querySelectorAll('#tree .caret[aria-expanded=false]')]; l.forEach((c) => c.click()); return l.length; }"):
+            break
+        s.page.wait_for_timeout(400)
+    row = f.locator("#tree .file-row").first
+    name = row.locator(".tname b").inner_text()
+    row.locator(".copy-folder").click()
+    s.page.wait_for_timeout(150)
+    folder = f.evaluate("window.copied")
+    assert folder and not folder.endswith(name) and "." not in folder.replace("\\", "/").split("/")[-1][-5:]
+    row.locator(".tname b").click()
+    f.wait_for_selector("#fileBody .copy-folder")
+    f.evaluate("window.copied = null")
+    f.locator("#fileBody .copy-folder").first.click()
+    s.page.wait_for_timeout(150)
+    assert f.evaluate("window.copied") == folder
+    assert "Copy path" not in f.inner_text("body") and s.errors == []
+
+
 def test_phone_has_one_line_of_tools(screen):
     s = screen(390, 844, True, "models").open()
     f = s.frame

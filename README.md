@@ -18,7 +18,7 @@ Sibling of [PF PrintFloor](https://github.com/pomeroyfamily/pf-printfloor) and P
 - **Edited files show what's different:** plates, colours, print settings, and the file they were built from
   (when the slicer recorded it).
 - **Open in slicer / Show in folder** from the browser on your Windows PCs (with the small helper below).
-  Everywhere else: Copy path, Copy folder path and Download.
+  Everywhere else: Copy folder path and Download.
 - **Never changes your files.** Model folders are mounted read-only. Files that disappear are marked missing;
   a share that's offline is left alone.
 
