@@ -255,3 +255,29 @@ def test_sorting_goes_by_the_name_on_the_card():
     assert title({"title": "Plate 1 final", "ai": {"title": "Happy Owl"}}) == "happy owl"
     assert title({"title": "Frankenstein Vunk Flexi", "ai": {"title": "Green Monster"}}) == "frankenstein vunk flexi"
     assert title({"title": "x1", "ai": None}) == "x1"
+
+
+def test_a_new_prompt_is_only_paid_for_when_asked(client, library):
+    """After an update with a new prompt, a scan must not redo the whole library by itself."""
+    from tests.conftest import make_stl
+    setup(client, library)
+    client.put("/api/settings", json={"ai_api_key": "sk-ant-test-0000000", "ai_auto": True})
+    tagger, old = client.app_state_tagger, ai.PROMPT_VER
+    run(client)
+    try:
+        ai.PROMPT_VER = old + 1
+        s = client.get("/api/ai").json()
+        assert s["pending"] == s["redo"] > 1 and s["tagged"] == 0
+        make_stl(library / "3DPrint" / "Dump" / "new_raccoon_buddy.stl", 7)
+        scan(client, [str(library)])
+        for _ in range(200):
+            if tagger.progress.get("label") == "new files" and tagger.progress.get("status") == "done":
+                break
+            time.sleep(0.05)
+        assert tagger.progress["label"] == "new files" and tagger.progress["done"] == 1
+        assert client.get("/api/search", params={"q": "trash panda"}).json()["groups"]      # the older tags still work
+        run(client)                                                                          # Tag everything
+        s = client.get("/api/ai").json()
+        assert s["pending"] == 0 == s["redo"]
+    finally:
+        ai.PROMPT_VER = old

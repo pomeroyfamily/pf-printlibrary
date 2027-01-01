@@ -29,7 +29,7 @@ log = logging.getLogger("printlibrary.ai")
 
 API_URL = os.environ.get("PL_AI_URL", "https://api.anthropic.com/v1/messages")
 API_VERSION = "2023-06-01"
-PROMPT_VER = 2
+PROMPT_VER = 3      # a new number: every picture is due again (Tag everything); the old tags stay until then
 CATEGORIES = ["figure", "functional", "decor", "toy", "gaming", "cosplay", "jewelry", "other"]
 MODEL_EXTS = ("3mf", "stl", "obj")
 
@@ -52,7 +52,8 @@ unrelated. Ignore the build plate, grid, and slicer UI in renders.
 Record:
 - title: a short, clean name for the model as a person would say it ("Border Collie Head (Tipped Ears)").
   Use the file name's wording when it's meaningful; otherwise name what you see.
-- description: one plain sentence saying what the model is ("A castle-shaped dice tower with a ramp and tray.").
+- description: one or two plain sentences saying what the model is and what stands out about it ("A castle-shaped dice
+  tower with a ramp and tray. The walls have a stone-brick texture and the tray catches the dice at the front.").
   If you can't tell what it is, say so briefly.
 - tags: 5 to 15 lowercase search terms, most important first:
   * what it is, in the words people search ("dice tower", "planter", "articulated dragon", "keychain")
@@ -61,6 +62,10 @@ Record:
   * notable traits visible in the picture ("multicolor", "pre-painted", "print in place", "flexi", "low poly")
   * a character or franchise only if clearly recognizable, plus its common abbreviation if it has one
     ("how to train your dragon" + "httyd", "magic the gathering" + "mtg", "dungeons and dragons" + "dnd")
+  * the holiday it suits best, 1 or 2 of them, by their common names ("halloween", "christmas", "easter",
+    "valentine's day", "st patrick's day", "thanksgiving", "4th of july", "mother's day", "father's day"): a ghost is
+    "halloween", a bunny is "easter", a heart is "valentine's day". Leave it out when no holiday really fits; being a
+    nice gift is not a reason.
   Never tag printer brands, slicers, file formats, "3d print", "model", "stl", or the creator's name.
 - category: the best single fit from the list.
 - is_part / part_of: true if the picture shows only a piece of something larger (a head, a leg, a base, one
@@ -80,7 +85,7 @@ TOOL = {
         "type": "object",
         "properties": {
             "title": {"type": "string"},
-            "description": {"type": "string", "description": "One sentence: what the model is."},
+            "description": {"type": "string", "description": "One or two sentences: what the model is."},
             "tags": {"type": "array", "items": {"type": "string"}, "description": "5-15 lowercase search terms."},
             "category": {"type": "string", "enum": CATEGORIES},
             "is_part": {"type": "boolean"},
@@ -169,7 +174,7 @@ def call_claude(api_key: str, model: str, image_webp: bytes, context: str, timeo
     forced = model in FORCED_TOOL_OK
     body = {
         "model": model,
-        "max_tokens": 600 if forced else 4000,
+        "max_tokens": 800 if forced else 4000,
         "system": SYSTEM,
         "tools": [TOOL if forced else {**TOOL, "strict": True}],
         "tool_choice": {"type": "tool", "name": TOOL["name"]} if forced else {"type": "auto"},
@@ -201,7 +206,7 @@ def call_claude(api_key: str, model: str, image_webp: bytes, context: str, timeo
         "unclear": bool(out.get("unclear")),
         "mature": bool(out.get("mature")),
     }
-    return {"description": plain(out.get("description"))[:300], "tags": tags[:20], "extra": extra,
+    return {"description": plain(out.get("description"))[:500], "tags": tags[:20], "extra": extra,
             "in_tokens": int(usage.get("input_tokens") or 0), "out_tokens": int(usage.get("output_tokens") or 0)}
 
 
@@ -394,10 +399,12 @@ class Tagger:
         if self._thread:
             self._thread.join(timeout)
 
-    def pending(self, model: str) -> list[tuple[str, dict]]:
-        """(image, context) for pictures without tags from this AI model + prompt, newest files first."""
+    def pending(self, model: str, new_only: bool = False) -> list[tuple[str, dict]]:
+        """(image, context) for pictures without tags from this AI model + prompt, newest files first. `new_only`:
+        leave out the ones that have tags from an older prompt (redoing those costs money: only when asked)."""
         done = {r["image"] for r in self.db.query(
-            "SELECT image FROM ai_captions WHERE model=? AND prompt_ver=? AND error IS NULL", (model, PROMPT_VER))}
+            "SELECT image FROM ai_captions WHERE model=? AND prompt_ver>=? AND error IS NULL",
+            (model, 0 if new_only else PROMPT_VER))}
         out, seen = [], set()
         for r in self.db.query("SELECT id, name, folder, root, designer, thumb, thumbs FROM files "
                                "WHERE status='ok' AND (ext IN ('3mf','stl','obj') OR (ext='zip' AND members > 0)) "
@@ -410,7 +417,7 @@ class Tagger:
         return out
 
     def start(self, *, model: str | None = None, limit: int | None = None,
-              images: list[str] | None = None, label: str = "tagging") -> str | None:
+              images: list[str] | None = None, label: str = "tagging", new_only: bool = False) -> str | None:
         """Start a run. Returns None if started, else why not."""
         key = self.api_key()
         if not key:
@@ -421,7 +428,7 @@ class Tagger:
         with self._lock:
             if self.is_running():
                 return "Tagging is already running."
-            work = self.pending(model)
+            work = self.pending(model, new_only)
             if images is not None:
                 want = set(images)
                 ctx = {img: c for img, c in work}
@@ -530,7 +537,7 @@ class Tagger:
     # -- numbers for Settings ---------------------------------------------------------------------------
     def summary(self) -> dict:
         model = active_model(self.db)
-        pending = len(self.pending(model))
+        pending, new = len(self.pending(model)), len(self.pending(model, new_only=True))
         tagged = self.db.one("SELECT count(*) AS n FROM ai_captions WHERE model=? AND prompt_ver=? AND error IS NULL",
                              (model, PROMPT_VER))["n"]
         failed = self.db.one("SELECT count(*) AS n FROM ai_captions WHERE model=? AND prompt_ver=? "
@@ -539,7 +546,7 @@ class Tagger:
             "SELECT model, sum(in_tokens) AS i, sum(out_tokens) AS o FROM ai_captions GROUP BY model")}
         avg = self.db.one("SELECT avg(in_tokens) AS i, avg(out_tokens) AS o FROM ai_captions WHERE error IS NULL")
         ai, ao = (avg["i"] or 1100), (avg["o"] or 120)   # guess until there's real usage
-        return {"model": model, "tagged": tagged, "pending": pending, "failed": failed,
+        return {"model": model, "tagged": tagged, "pending": pending, "redo": pending - new, "failed": failed,
                 "spent": spent, "estimate": {m["id"]: round(pending * cost(m["id"], ai, ao), 2) for m in MODELS},
                 "key_set": bool(self.api_key()), "key_from_env": bool(self.env_key)}
 

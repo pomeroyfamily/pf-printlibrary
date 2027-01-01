@@ -241,7 +241,7 @@ function card(g) {
       el("h3", { title: displayTitle(g) !== g.title ? `From the files: ${g.title}` : null },
         el("button", { type: "button", class: "card-link", text: displayTitle(g), "aria-description": "show files" })),
       a.creator || g.designer ? el("p", { class: "by", text: `by ${a.creator || g.designer}` }) : null,
-      a.description ? el("p", { class: "desc", text: a.description }) : null,
+      a.description ? el("p", { class: "desc", text: a.description, title: a.description }) : null,
       el("p", { class: "where", title: folderText(g), text: folderText(g) }),
       g.families.length ? el("div", { class: "chips" }, g.families.map((f) => famBadge(f))) : null,
       el("p", { class: "count", text: [fileCount(g), ...(byDate() ? dateText(g.newest) : [])].join(" · ") }),
@@ -821,6 +821,7 @@ async function refreshAi() {
   const spent = Object.values(a.spent).reduce((x, y) => x + y, 0);
   parts.push(el("p", {}, `${a.tagged.toLocaleString()} picture${a.tagged === 1 ? "" : "s"} tagged by ${name(a.model)} · `,
     el("b", { text: a.pending.toLocaleString() }), ` to go (about ${money(a.estimate[a.model] || 0)})`,
+    a.redo ? `. ${a.redo === a.pending ? "All" : a.redo.toLocaleString()} of those have older tags, which stay until they're redone with Tag everything` : "",
     a.failed ? ` · ${a.failed} couldn't be tagged` : "", spent ? ` · spent so far ${money(spent)}` : ""));
   if (p.running) {
     parts.push(el("p", {}, el("b", { text: `${p.label === "compare" ? "Comparing" : "Tagging"} with ${p.model_name}: ` }),
