@@ -45,10 +45,14 @@
       <select id="kind" class="tool-btn" aria-label="Kind (from AI tags)">
         <option value="">All kinds</option>
       </select>
+      <select id="designer" class="tool-btn" aria-label="Designer">
+        <option value="">All designers</option>
+      </select>
       <select id="sort" class="tool-btn" aria-label="Sort">
         <option value="newest">Newest first</option>
         <option value="name">Name A–Z</option>
         <option value="folder">By folder</option>
+        <option value="tagged">Just tagged by AI</option>
       </select>
       <!-- search results: how well they match, or by the date of a model's newest file -->
       <select id="qsort" class="tool-btn" aria-label="Sort results" hidden>
@@ -138,7 +142,7 @@
       <label class="follow-check"><input id="hideMature" type="checkbox"> Hide mature models
         <small class="muted">Leaves out models the AI marked as gore, nudity or crude adult content.</small></label>
       <div id="aiInfo" class="scan-info"></div>
-      <div class="row-actions left"><button type="button" id="aiRun50" class="btn">Tag 50</button><button type="button" id="aiRunAll" class="btn primary">Tag everything</button><button type="button" id="aiStop" class="btn">Stop</button></div>
+      <div class="row-actions left"><button type="button" id="aiRun50" class="btn">Tag 50</button><button type="button" id="aiRunAll" class="btn primary">Tag everything</button><button type="button" id="aiStop" class="btn">Stop</button><button type="button" id="aiSee" class="btn">See what it tagged</button></div>
       <p id="aiMsg" class="ai-msg" role="status" hidden></p>
       <h4 class="sub">Compare models</h4>
       <p class="note">Runs a second AI model on the 20 pictures most recently tagged by <b id="aiCmpBase">Haiku 5.5</b> and shows both answers side by side. Search keeps using the AI model picked above.</p>

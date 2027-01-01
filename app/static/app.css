@@ -448,3 +448,5 @@ main { padding-top: 12px; }
 .dupe-rows .info .chip { white-space: normal; overflow-wrap: anywhere; min-width: 0; max-width: 100%; }
 /* The amber on its own is too pale to read on white */
 .ext.ezip, .chip.r-mesh, .chip.r-zipped { color: color-mix(in srgb, var(--paused) 60%, var(--ink)); }
+/* "Just tagged by AI": when, the holiday, the tags */
+.card .tagged { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line); font-size: 13px; color: var(--muted); overflow-wrap: anywhere; } .card .tagged b { color: var(--ink); }

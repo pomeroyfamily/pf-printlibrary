@@ -84,7 +84,7 @@ def _start(tmp_path_factory, many=False):
     pl_port, pf_port = _port(), _port()
     pl_url, pf_url = f"http://127.0.0.1:{pl_port}", f"http://127.0.0.1:{pf_port}"
     pl = subprocess.Popen([sys.executable, "-m", "app"], cwd=ROOT, **quiet, env={
-        **os.environ, "PL_PORT": str(pl_port), "PL_DATA": str(tmp_path_factory.mktemp("pl")),
+        **os.environ, "PL_PORT": str(pl_port), "PL_DATA": str(data := tmp_path_factory.mktemp("pl")),
         "PL_PATHS": f"Y:\\={models}"})
     _wait(pl_url + "/api/status", "PrintLibrary")
     _api(pl_url, "PUT", "/api/settings", {"scan_roots": [str(models)]})
@@ -103,7 +103,7 @@ def _start(tmp_path_factory, many=False):
         _wait(pf_url + "/api/printers", "PrintFloor")
     else:
         pf_url = None
-    return procs, {"pl": pl_url, "pf": pf_url}
+    return procs, {"pl": pl_url, "pf": pf_url, "data": data}
 
 
 @pytest.fixture(scope="session")
