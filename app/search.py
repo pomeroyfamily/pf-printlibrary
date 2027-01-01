@@ -13,6 +13,7 @@ from __future__ import annotations
 import copy
 import difflib
 import json
+import re
 import threading
 from collections import OrderedDict
 from dataclasses import dataclass
@@ -139,9 +140,14 @@ def filter_kind(db: Database, groups: list[dict], kind: str | None) -> list[dict
     return [g for g in groups if (g.get("ai") or {}).get("category") == kind]
 
 
+_SAYS_NOTHING = {"untitled", "model", "print", "final", "new", "test", "copy", "part", "file"}
+
+
 def title(g: dict) -> str:
-    """A model's name as its card shows it."""
-    return ((g.get("ai") or {}).get("title") or g["title"]).lower()
+    """A model's name as its card shows it (displayTitle in app.js): the AI's only when the files' name says little."""
+    real = [w for w in g["title"].split() if re.search(r"[a-z]{3,}", w, re.I) and w.lower() not in _SAYS_NOTHING]
+    ai_title = (g.get("ai") or {}).get("title")
+    return (ai_title if ai_title and len(real) < 2 else g["title"]).lower()
 
 
 def by_creator(groups: list[dict]) -> list[dict]:

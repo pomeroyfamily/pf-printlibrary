@@ -248,3 +248,10 @@ def test_search_by_creator_puts_unknown_last():
     import app.search as se
     groups = [{"title": t, "ai": {"creator": c} if c else None, "designer": None} for t, c in (("a", ""), ("z", "Vunk"), ("b", "Vunk"), ("c", "Ann"))]
     assert se.by_creator(groups) == [groups[3], groups[2], groups[1], groups[0]]
+
+
+def test_sorting_goes_by_the_name_on_the_card():
+    from app.search import title
+    assert title({"title": "Plate 1 final", "ai": {"title": "Happy Owl"}}) == "happy owl"
+    assert title({"title": "Frankenstein Vunk Flexi", "ai": {"title": "Green Monster"}}) == "frankenstein vunk flexi"
+    assert title({"title": "x1", "ai": None}) == "x1"
