@@ -118,7 +118,7 @@ fingerprints are taken during scans; files scanned by older versions get one in 
 ## AI tags
 
 ⚙ → **AI tags**: paste an Anthropic API key (console.anthropic.com), then **Tag 50** to try it or **Tag everything**.
-Claude looks at each unique picture once and writes a one-sentence description and 5–15 search tags (with
+Claude looks at each unique picture once and writes a one- or two-sentence description and 5–15 search tags (with
 synonyms, so "dice roller" finds a dice tower). Cards show no tags; a search hit found only through tags shows one
 "matched: …" line. The model panel shows the description and tags (one row, "+N more"); × removes a tag, "+ tag"
 adds your own, and your edits survive later AI runs. Pick Haiku (cheap, default) or Sonnet; **Compare on 20** runs

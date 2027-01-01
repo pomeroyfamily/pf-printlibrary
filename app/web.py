@@ -81,7 +81,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         fingerprints.start()   # STL/OBJ the scan didn't fingerprint (scanned before fingerprints existed)
         zipper.start()         # ZIPs not read yet: names inside, a picture, zipped copies
         if status == "done" and db.get_settings().get("ai_auto") and tagger.api_key() and not tagger.is_running():
-            tagger.start(label="new files")
+            tagger.start(label="new files", new_only=True)
 
     scanner.on_done = after_scan
 
