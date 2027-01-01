@@ -14,6 +14,7 @@ import json
 import logging
 import os
 import random
+import re
 import threading
 import time
 import urllib.error
@@ -134,6 +135,14 @@ def init_schema(db: Database) -> None:
             db.conn.execute("ALTER TABLE ai_captions ADD COLUMN extra TEXT")
 
 
+_MARKUP = re.compile(r"\s*(</[a-z_]+>|<parameter\b|<invoke\b).*", re.S | re.I)
+
+
+def plain(text) -> str:
+    """Now and then a reply runs on into its own markup (by Vunk</creator> <parameter name=...): only what's before it."""
+    return _MARKUP.sub("", str(text or "")).strip()
+
+
 def clean_tag(t: str) -> str:
     return " ".join(str(t).lower().replace("_", " ").split())[:60]
 
@@ -184,15 +193,15 @@ def call_claude(api_key: str, model: str, image_webp: bytes, context: str, timeo
             tags.append(t)
     cat = str(out.get("category") or "").lower()
     extra = {
-        "title": str(out.get("title") or "").strip()[:120],
+        "title": plain(out.get("title"))[:120],
         "category": cat if cat in CATEGORIES else "other",
         "is_part": bool(out.get("is_part")),
-        "part_of": str(out.get("part_of") or "").strip()[:120] if out.get("is_part") else "",
-        "creator": str(out.get("creator") or "").strip()[:80],
+        "part_of": plain(out.get("part_of"))[:120] if out.get("is_part") else "",
+        "creator": plain(out.get("creator"))[:80],
         "unclear": bool(out.get("unclear")),
         "mature": bool(out.get("mature")),
     }
-    return {"description": str(out.get("description") or "").strip()[:300], "tags": tags[:20], "extra": extra,
+    return {"description": plain(out.get("description"))[:300], "tags": tags[:20], "extra": extra,
             "in_tokens": int(usage.get("input_tokens") or 0), "out_tokens": int(usage.get("output_tokens") or 0)}
 
 
@@ -239,8 +248,8 @@ def captions_for(db: Database, images: set[str], model: str) -> dict[str, dict]:
             better = (cur is None or (r["model"] == model and cur["model"] != model)
                       or (r["model"] == cur["model"] and r["prompt_ver"] >= cur["prompt_ver"]))
             if better:
-                out[r["image"]] = {"description": r["description"], "tags": json.loads(r["tags"] or "[]"),
-                                   "extra": json.loads(r["extra"] or "{}"),
+                out[r["image"]] = {"description": plain(r["description"]), "tags": json.loads(r["tags"] or "[]"),
+                                   "extra": {k: plain(v) if isinstance(v, str) else v for k, v in json.loads(r["extra"] or "{}").items()},
                                    "model": r["model"], "prompt_ver": r["prompt_ver"]}
     return out
 

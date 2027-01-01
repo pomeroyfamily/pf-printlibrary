@@ -408,3 +408,23 @@ def test_browse_keeps_its_list_until_something_changes(client, library, monkeypa
     client.put("/api/settings", json={"show_other_files": True})    # a setting counts as a change too
     client.get("/api/browse")
     assert len(made) == n + 1
+
+
+def test_search_results_by_date_and_name(client, library):
+    """2026-12-31: "did a search on 3mf. I want to be able to sort, newest to older"."""
+    import os
+    files = sorted(library.rglob("*.3mf"))
+    for n, f in enumerate(files):
+        os.utime(f, (1_700_000_000 + n * 86400,) * 2)
+    scan(client, ["Y:\\"])
+
+    def got(sort, **more):
+        return client.get("/api/search", params={"q": ".3mf", "ext": "3mf", "sort": sort, **more}).json()["groups"]
+    new = [g["newest"] for g in got("new")]
+    assert len(set(new)) > 2 and new == sorted(new, reverse=True) and [g["newest"] for g in got("old")] == new[::-1]
+    names = [g["title"].lower() for g in got("name")]
+    assert names == sorted(names) and [g["title"].lower() for g in got("name-")] == names[::-1]
+    where = [g["folder"].lower() for g in got("folder")]
+    assert len(set(where)) > 1 and where == sorted(where)
+    assert len(got("creator")) == len(names)
+    assert [g["newest"] for g in [*got("new", limit=1), *got("new", offset=1)]] == new      # over the pages too
