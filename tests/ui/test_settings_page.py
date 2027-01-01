@@ -56,8 +56,8 @@ def test_see_what_it_tagged(screen, apps, w, h):
     s.page.wait_for_selector('iframe[src*="set=ai"]', state="attached", timeout=15000)
     s.page.evaluate('''() => document.querySelector('iframe[src*="set=ai"]').scrollIntoView()''')      # loaded when it's in view
     s.page.wait_for_timeout(2000)
-    f = next(x for x in s.page.frames if "set=ai" in x.url)
-    f.evaluate("() => { const b = document.getElementById('aiSee'); b.disabled = false; b.click(); }")
+    f = s.page.query_selector('iframe[src*="set=ai"]').content_frame()
+    f.evaluate("() => { const b = document.getElementById('aiSee'); b.disabled = false; setTimeout(() => b.click(), 50); }")
     s.page.wait_for_timeout(1500)
     lib = s.page.query_selector("iframe[data-app=\"library\"]").content_frame()
     lib.wait_for_selector(".card .tagged")
