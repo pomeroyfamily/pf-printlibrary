@@ -86,7 +86,7 @@ async function copyText(t, said = "Path copied") {
   if (back && back.focus) back.focus({ preventScroll: true });
   if (ok) toast(said); else prompt("Copy the path:", t);
 }
-// Always the folder a file is in, never the file itself (Danny, 2026-12-31)
+// Always the folder a file is in, never the file itself (2026-12-31)
 const copyFolder = (f) => {
   const p = myPath(f.pc_path) || f.path, dir = p.replace(/[\\/][^\\/]*$/, "");
   copyText(/^[A-Za-z]:$/.test(dir) ? `${dir}\\` : dir || "/", "Folder path copied");
@@ -229,6 +229,7 @@ function displayTitle(g) {
   const real = t.split(/\s+/).filter((w) => /[a-z]{3,}/i.test(w) && !/^(untitled|model|print|final|new|test|copy|part|file)$/i.test(w));
   return g.ai && g.ai.title && real.length < 2 ? g.ai.title : t;
 }
+const byDate = () => !!$("q").value.trim() && ["new", "old"].includes($("qsort").value);   // then the card says its date
 function card(g) {
   const kind = g.files.some((f) => f.ext === "3mf") ? "3mf" : "other";
   const a = g.ai || {};
@@ -243,7 +244,7 @@ function card(g) {
       a.description ? el("p", { class: "desc", text: a.description }) : null,
       el("p", { class: "where", title: folderText(g), text: folderText(g) }),
       g.families.length ? el("div", { class: "chips" }, g.families.map((f) => famBadge(f))) : null,
-      el("p", { class: "count", text: fileCount(g) }),
+      el("p", { class: "count", text: [fileCount(g), ...(byDate() ? dateText(g.newest) : [])].join(" · ") }),
       g.matched && g.matched.length ? el("p", { class: "matched", title: "Found through its tags" },
         "matched: ", el("i", { text: g.matched.join(", ") })) : null));
   return c;
@@ -639,19 +640,19 @@ async function runSearch() {
   const q = $("q").value.trim();
   if (!q) everywhere = false;
   const all = !q && inside && !!scope(), under = q || all ? scope() : "";
-  const family = $("family").value, ext = $("ext").value, sort = $("sort").value, kind = $("kind").value;
-  const key = JSON.stringify([q, family, ext, sort, kind, under]);
+  const family = $("family").value, ext = $("ext").value, sort = $("sort").value, kind = $("kind").value, qsort = $("qsort").value;
+  const key = JSON.stringify([q, family, ext, sort, qsort, kind, under]);
   lastQuery = key;
   const on = [family, ext, kind].filter(Boolean).length;
   $("moreDot").hidden = !on;
   $("phMore").setAttribute("aria-label", on ? `View and filter (${on} filter${on === 1 ? "" : "s"} on)` : "View and filter");
   if (!q && VIEW !== "models" && !all) { refresh(); return; }
   $("order").hidden = true;
-  $("sort").hidden = !!q;   // search results are ordered by how well they match
+  $("sort").hidden = !!q; $("qsort").hidden = !q;   // search results have their own order
   $("results").hidden = false; $("tree").hidden = true; $("dupes").hidden = true; $("crumbs").hidden = !under;
   for (const id of ["family", "ext", "kind"]) $(id).hidden = false;
   urlState();
-  const url = q ? `api/search?${new URLSearchParams({ q, family, ext, kind, under })}`
+  const url = q ? `api/search?${new URLSearchParams({ q, family, ext, kind, under, sort: qsort })}`
                 : `api/browse?${new URLSearchParams({ sort, family, ext, kind, under })}`;
   try {
     const r = await api(`${url}&offset=0&limit=${PAGE}`);
@@ -1005,6 +1006,7 @@ function refresh() {
   const models = VIEW === "models" || !!$("q").value.trim() || (inside && !!scope());
   for (const id of ["family", "ext", "kind"]) $(id).hidden = !models;
   $("sort").hidden = !models || !!$("q").value.trim();
+  $("qsort").hidden = !$("q").value.trim();
   searchHint();
   $("order").hidden = models || VIEW === "dupes";
   $("crumbs").hidden = VIEW !== "folders" || models;
@@ -1250,7 +1252,7 @@ function init() {
     b.setAttribute("aria-pressed", String(b.dataset.view === VIEW));
     b.addEventListener("click", () => setView(b.dataset.view, { path: b.dataset.view === "folders" ? folderPath : null }));
   }
-  const more = pfMore($("phMore"), [$("viewSeg"), $("family"), $("ext"), $("kind"), $("sort"), $("order"), $("statusBtn")], { title: "View and filter" });
+  const more = pfMore($("phMore"), [$("viewSeg"), $("family"), $("ext"), $("kind"), $("sort"), $("qsort"), $("order"), $("statusBtn")], { title: "View and filter" });
   $("viewSeg").addEventListener("click", (e) => { if (e.target.closest("button")) more.close(); });
   $("searchForm").addEventListener("submit", (e) => { e.preventDefault(); runSearch(); });
   $("q").addEventListener("input", () => { clearTimeout(debounce); debounce = setTimeout(runSearch, 250); });
@@ -1258,6 +1260,12 @@ function init() {
   $("ext").addEventListener("change", runSearch);
   $("kind").addEventListener("change", runSearch);
   $("sort").addEventListener("change", runSearch);
+  try { $("qsort").value = localStorage.getItem("pl.qsort") || "match"; } catch { /* private mode */ }
+  if (!$("qsort").value) $("qsort").value = "match";
+  $("qsort").addEventListener("change", () => {
+    try { localStorage.setItem("pl.qsort", $("qsort").value); } catch { /* private mode */ }
+    runSearch();
+  });
   try { $("order").value = localStorage.getItem("pl.order") || "name"; } catch { /* private mode */ }
   if (!$("order").value) $("order").value = "name";
   $("order").addEventListener("change", () => {

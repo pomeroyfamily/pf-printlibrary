@@ -139,9 +139,22 @@ def filter_kind(db: Database, groups: list[dict], kind: str | None) -> list[dict
     return [g for g in groups if (g.get("ai") or {}).get("category") == kind]
 
 
+def title(g: dict) -> str:
+    """A model's name as its card shows it."""
+    return ((g.get("ai") or {}).get("title") or g["title"]).lower()
+
+
+def by_creator(groups: list[dict]) -> list[dict]:
+    def who(g):
+        return ((g.get("ai") or {}).get("creator") or g["designer"] or "").lower()
+    return sorted(groups, key=lambda g: (not who(g), who(g), title(g)))
+
+
 def search(db: Database, vocab: Vocabulary, q: str, *, include_missing: bool = False,
            family: str | None = None, ext: str | None = None, kind: str | None = None,
-           under: str | None = None, offset: int = 0, limit: int = 60) -> dict:
+           under: str | None = None, sort: str = "match", offset: int = 0, limit: int = 60) -> dict:
+    """`sort`: match (best first), new / old (the date of a model's newest file, as in Folders and List),
+    name / name- (A-Z, Z-A), folder, creator."""
     qwords = names.words(q)
     if not qwords:
         return {"query": q, "groups": [], "total_files": 0, "corrected": None}
@@ -218,6 +231,15 @@ def search(db: Database, vocab: Vocabulary, q: str, *, include_missing: bool = F
                 (m for alt in alts if (m := ai.matched_tags(g["ai"]["tags"], alt))), [])
     groups = filter_kind(db, groups, kind)
     groups.sort(key=lambda g: (g["tier"], -g["name_hit"], g["tag_only"], 0 if g["thumb"] else 1, -g["newest"]))
+    if sort in ("new", "old"):              # the same date: still the better match first
+        groups.sort(key=lambda g: g["newest"] if sort == "old" else -g["newest"])
+    elif sort in ("name", "name-", "folder", "creator"):
+        if sort == "folder":
+            groups.sort(key=lambda g: (g["root"], g["folder"].lower(), title(g)))
+        elif sort == "creator":             # nobody known: at the end
+            groups = by_creator(groups)
+        else:
+            groups.sort(key=lambda g: (title(g), g["folder"].lower()), reverse=sort == "name-")
     total = sum(len(g["files"]) for g in groups)
     return {"query": q, "groups": groups[offset:offset + limit], "offset": offset, "total_groups": len(groups),
             "total_files": total,

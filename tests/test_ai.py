@@ -225,3 +225,26 @@ def test_request_shape_per_model(monkeypatch):
         raise AssertionError("should fail")
     except ai.AIError as e:
         assert "max_tokens" in str(e)
+
+
+def test_markup_in_a_reply_never_shows():
+    """A card said: by Vunk</creator> <parameter name="unclear">false (2026-12-31)."""
+    assert ai.plain('Vunk</creator>\n<parameter name="unclear">false') == "Vunk"
+    assert ai.plain("Fish < 20 cm <3") == "Fish < 20 cm <3" and ai.plain(None) == ""
+
+
+def test_markup_already_saved_is_cleaned_when_read(client, library):
+    import json
+    db = client.app.app.state.db if hasattr(client.app, "app") and hasattr(client.app.app.state, "db") else None
+    if db is None:
+        from app.db import Database
+        db = Database(client.cfg.data_dir / "printlibrary.db")
+    db.execute("INSERT INTO ai_captions(image, model, prompt_ver, description, tags, extra, created) VALUES('x', 'm', 1, 'A toy', '[]', ?, 1)",
+               (json.dumps({"creator": 'Vunk</creator> <parameter name="unclear">false', "mature": False}),))
+    assert ai.captions_for(db, {"x"}, "m")["x"]["extra"] == {"creator": "Vunk", "mature": False}
+
+
+def test_search_by_creator_puts_unknown_last():
+    import app.search as se
+    groups = [{"title": t, "ai": {"creator": c} if c else None, "designer": None} for t, c in (("a", ""), ("z", "Vunk"), ("b", "Vunk"), ("c", "Ann"))]
+    assert se.by_creator(groups) == [groups[3], groups[2], groups[1], groups[0]]

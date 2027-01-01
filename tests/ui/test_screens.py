@@ -105,6 +105,28 @@ def test_copy_buttons_give_the_folder_never_the_file(screen):
     assert "Copy path" not in f.inner_text("body") and s.errors == []
 
 
+@pytest.mark.parametrize("w,h", [(1440, 900), (1024, 768), (390, 844)])
+def test_search_results_can_be_sorted(screen, w, h):
+    s = screen(w, h, True, "folders", shell=True).open()
+    f = s.frame
+    assert not f.query_selector("#qsort").is_visible()
+    f.fill("#q", ".3mf")
+    s.page.wait_for_timeout(1200)
+    if f.is_visible("#phMore"):
+        s.press("#phMore")
+    assert f.is_visible("#qsort") and not f.is_visible("#sort") and not f.is_visible("#order")
+    f.select_option("#qsort", "new")
+    if f.query_selector(".pf-more[open]"):
+        s.press(".pf-more .sheet-head button")
+    s.page.wait_for_timeout(900)
+    when = f.evaluate("() => [...document.querySelectorAll('#results .count')].map((e) => Date.parse(e.textContent.split(' · ').pop()))")
+    assert len(when) > 1 and all(when) and when == sorted(when, reverse=True)
+    if os.environ.get("SHOTS"):
+        s.page.screenshot(path=f"{os.environ['SHOTS']}/pl-sort-{w}.png")
+    assert s.check() == [] and s.errors == []
+    f.evaluate("localStorage.removeItem('pl.qsort')")
+
+
 def test_phone_has_one_line_of_tools(screen):
     s = screen(390, 844, True, "models").open()
     f = s.frame
