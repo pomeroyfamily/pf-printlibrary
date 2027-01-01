@@ -101,6 +101,16 @@ function toQueue(f) {
   for (const d of document.querySelectorAll("dialog[open]")) d.close();
   window.top.pfShell.open("queue", "#/new?" + new URLSearchParams({ path: f.pc_path, name }).toString());
 }
+// The same for PrintConvert: it opens with the file already in it (it fetches it from here)
+function convertKey() {
+  try { return inShell ? window.top.pfShell.apps().find((a) => a.key === "convert" || /convert/i.test(a.name))?.key : null; } catch (_) { return null; }
+}
+function toConvert(f) {
+  for (const d of document.querySelectorAll("dialog[open]")) d.close();
+  const url = new URL(`api/files/${f.id}/download`, location.href.split("#")[0]).pathname;
+  window.top.pfShell.open(convertKey(), "#/from?" + new URLSearchParams({ url, name: f.name }).toString());
+}
+const canConvert = (f) => f.ext === "3mf" && f.status !== "missing" && !!convertKey();
 // A queue app that knows which filament rolls there are brings its own picker for a file's colors (static/rollpick.js, POST/PUT
 // api/pq/rolls): what's picked here is filled in each time the model is queued. One that doesn't: nothing shows.
 let rollPicker = null;
@@ -148,6 +158,7 @@ function fileRow(f, onSelect) {
   if (canQueue() && f.status !== "missing" && ["3mf", "stl", "obj"].includes(f.ext)) {
     acts.append(el("button", { type: "button", class: "btn sm", title: "Add to PrintQueue", text: "+ Queue", onclick: () => toQueue(f) }));
   }
+  if (canConvert(f)) acts.append(el("button", { type: "button", class: "btn sm", title: "Open in PrintConvert", text: "Convert", onclick: () => toConvert(f) }));
   const meta = [];
   if (f.ext === "3mf" && f.plates) meta.push(`${f.plates} plate${f.plates > 1 ? "s" : ""}`);
   meta.push(fmtSize(f.size));
@@ -756,6 +767,7 @@ async function showFile(id) {
     }
     acts.append(el("button", { type: "button", class: "btn", text: "Show in folder", onclick: () => launch("folder", f) }));
   }
+  if (canConvert(f)) acts.prepend(el("button", { type: "button", class: "btn", text: "Convert", onclick: () => toConvert(f) }));
   if (canQueue() && f.status !== "missing" && ["3mf", "stl", "obj"].includes(f.ext)) {
     acts.prepend(el("button", { type: "button", class: "btn", text: "Add to PrintQueue", onclick: () => toQueue(f) }));
   }

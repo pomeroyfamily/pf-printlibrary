@@ -492,3 +492,31 @@ def test_a_link_to_a_model_works_when_the_library_is_open_already(screen, apps):
     s.page.evaluate("(to) => pfShell.open('library', to)", to)
     s.frame.wait_for_selector("#modelDlg[open]", timeout=5000)
     assert "ragon" in s.frame.inner_text("#modelTitle") and s.errors == []
+
+
+@pytest.mark.parametrize("w,h", [(1280, 900), (390, 844)])
+def test_a_file_goes_to_convert(screen, w, h):
+    """Danny, 2027-01-01: "a Convert button next to Queue". Only for a 3MF, and only with PrintConvert in the menu."""
+    s = screen(w, h, shell=True).open()
+    f = s.frame
+    show = "async (x) => { const r = await (await fetch('api/search?q=' + x)).json(); showModel(r.groups.find((g) => g.files.some((f) => f.ext === (x === 'part' ? 'stl' : '3mf')))); }"
+    f.evaluate(show, "Owl")
+    f.wait_for_selector("#modelDlg li.file")
+    assert not f.locator('#modelDlg button:text-is("Convert")').count()
+    f.evaluate("document.querySelector('#modelDlg').close()")
+    s.page.evaluate("""() => { const was = pfShell.apps; pfShell.apps = () => [...was(), { key: 'queue', name: 'Queue' }, { key: 'pc', name: 'PrintConvert' }];
+                       pfShell.open = (...a) => { window.opened = a; return true; }; }""")
+    s.page.route("**/queue/static/rollpick.*", lambda r: r.fulfill(body="", content_type="text/css" if r.request.url.endswith("css") else "text/javascript"))
+    f.evaluate(show, "part")
+    f.wait_for_selector("#modelDlg li.file")
+    assert not f.locator('#modelDlg button:text-is("Convert")').count()
+    f.evaluate("document.querySelector('#modelDlg').close()")
+    f.evaluate(show, "Owl")
+    b = f.locator('#modelDlg li.file button:text-is("Convert")').first
+    b.scroll_into_view_if_needed()
+    assert f.locator("#modelDlg li.file").first.locator("button").all_inner_texts()[-2:] == ["+ Queue", "Convert"] and s.check() == []
+    s.page.screenshot(path=f"/tmp/convert-{w}.png")
+    b.click()
+    key, route = s.page.evaluate("window.opened")
+    assert key == "pc" and route.startswith("#/from?url=%2Flibrary%2Fapi%2Ffiles%2F") and ".3mf" in route
+    assert not f.locator("dialog[open]").count() and s.errors == []
