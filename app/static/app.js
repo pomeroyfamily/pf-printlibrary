@@ -689,7 +689,11 @@ async function runSearch() {
 
 // Settings > AI tags > See what it tagged. Inside PrintFloor the settings are a page of their own, so it opens the app: #/tagged
 function seeTagged() {
-  if (SET) { try { window.top.pfShell.open(location.pathname.split("/")[1], "#/tagged"); } catch (_) { /* not inside PrintFloor */ } return; }
+  if (SET) {
+    // PrintFloor's own function, called by PrintFloor: this page is gone as soon as its settings close, and what it still had to do with it
+    try { window.top.setTimeout(window.top.pfShell.open, 0, location.pathname.split("/")[1], "#/tagged"); } catch (_) { /* not inside PrintFloor */ }
+    return;
+  }
   document.querySelectorAll("dialog[open]").forEach((d) => d.close());
   for (const id of ["q", "family", "ext", "kind", "designer"]) $(id).value = "";
   $("sort").value = "tagged";
@@ -1022,6 +1026,7 @@ function openFolder(path) {
   setView("folders", { path });
 }
 window.addEventListener("popstate", () => {
+  if (location.hash.startsWith("#/")) return;                  // a link into the app, not Back: modelFromLink reads it
   const sp = new URLSearchParams(location.search);
   $("q").value = sp.get("q") || "";
   folderPath = sp.get("path") || ""; inside = sp.get("all") === "1";

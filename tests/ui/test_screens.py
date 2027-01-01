@@ -482,3 +482,13 @@ def test_3d_never_shows_the_last_model(screen):
     assert f.evaluate(draws) == 0
     s.page.unroute_all(behavior="ignoreErrors")
     f.evaluate("localStorage.removeItem('pl.view3d')")
+
+
+def test_a_link_to_a_model_works_when_the_library_is_open_already(screen, apps):
+    """PrintFloor's search opens a model in it: #/model/12?q=owl."""
+    from .conftest import _api
+    s = screen(1440, 900, True, "models", shell=True).open()
+    to = _api(apps["pl"], "GET", "/api/find?q=dragon")["items"][0]["to"]
+    s.page.evaluate("(to) => pfShell.open('library', to)", to)
+    s.frame.wait_for_selector("#modelDlg[open]", timeout=5000)
+    assert "ragon" in s.frame.inner_text("#modelTitle") and s.errors == []

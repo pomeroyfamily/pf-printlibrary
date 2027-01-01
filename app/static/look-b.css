@@ -34,7 +34,8 @@
 }
 /* one line of tools on a desktop: the search box gives way first */
 :root[data-look="b"] .tools .search { flex: 1 1 200px; min-width: 180px; padding-top: 0; padding-bottom: 0; }
-:root[data-look="b"] .tools #designer { max-width: 170px; }                 /* long names: the list itself shows them in full */
+:root[data-look="b"] .tools :is(#designer, #kind) { max-width: 136px; }                 /* long names: the list itself shows them in full */
+:root[data-look="b"] .tools :is(#family, #ext) { flex-shrink: 0; }
 @media (min-width: 900px) { :root[data-look="b"] .tools #viewSeg { flex: none; } }
 @media (min-width: 1200px) { :root[data-look="b"] .in-shell .tools, :root[data-look="b"].in-shell .tools { flex-wrap: nowrap; } :root[data-look="b"] .tools select { min-width: 0; } }
 /* phones: "Suggested keep" on its own line, above the buttons */

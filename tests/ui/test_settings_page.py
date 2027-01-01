@@ -44,7 +44,10 @@ def test_see_what_it_tagged(screen, apps, w, h):
     import sqlite3
     import time
     db = sqlite3.connect(apps["data"] / "printlibrary.db", timeout=20)
-    pics = [r[0] for r in db.execute("SELECT DISTINCT thumb FROM files WHERE status='ok' AND ext='3mf' AND thumb IS NOT NULL ORDER BY id LIMIT 2")]
+    was = db.execute("SELECT id, thumb, thumbs FROM files WHERE status='ok' AND ext='3mf' AND thumb IS NOT NULL ORDER BY id LIMIT 2").fetchall()
+    pics = [f"seen{i}.webp" for i in range(2)]                     # the test files all look alike: give two a picture of their own
+    for (fid, *_), pic in zip(was, pics):
+        db.execute("UPDATE files SET thumb=?, thumbs=? WHERE id=?", (pic, json.dumps([{"kind": "plate", "n": 1, "thumb": pic}]), fid))
     for n, (pic, tags) in enumerate(zip(pics, (["ghost", "halloween", "decor"], ["dice tower", "castle"]))):
         db.execute("INSERT OR REPLACE INTO ai_captions(image, model, prompt_ver, description, tags, extra, created) VALUES(?, 'claude-haiku-5-5', 3, 'A toy.', ?, '{}', ?)",
                    (pic, json.dumps(tags), time.time() + n))
@@ -66,4 +69,9 @@ def test_see_what_it_tagged(screen, apps, w, h):
     assert s.page.evaluate("document.body.dataset.app") == "library" and lib.input_value("#sort") == "tagged"
     if os.environ.get("SHOTS"):
         s.page.screenshot(path=f"{os.environ['SHOTS']}/tagged-{w}.png")
-    assert s.errors == []
+    assert [e for e in s.errors if "404" not in e] == []
+    db = sqlite3.connect(apps["data"] / "printlibrary.db", timeout=20)
+    db.executemany("UPDATE files SET thumb=?, thumbs=? WHERE id=?", [(t, ts, i) for i, t, ts in was])
+    db.execute("DELETE FROM ai_captions WHERE image LIKE 'seen%'")
+    db.commit()
+    db.close()
