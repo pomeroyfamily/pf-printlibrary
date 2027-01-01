@@ -86,7 +86,11 @@ async function copyText(t, said = "Path copied") {
   if (back && back.focus) back.focus({ preventScroll: true });
   if (ok) toast(said); else prompt("Copy the path:", t);
 }
-const copyPath = (f) => copyText(myPath(f.pc_path) || f.path);
+// Always the folder a file is in, never the file itself (Danny, 2026-12-31)
+const copyFolder = (f) => {
+  const p = myPath(f.pc_path) || f.path, dir = p.replace(/[\\/][^\\/]*$/, "");
+  copyText(/^[A-Za-z]:$/.test(dir) ? `${dir}\\` : dir || "/", "Folder path copied");
+};
 // Inside PrintFloor with PrintQueue next to it: a file can go straight to PrintQueue's New form (pre-filled)
 function canQueue() {
   try { return inShell && window.top.pfShell.apps().some((a) => a.key === "queue"); } catch (_) { return false; }
@@ -138,8 +142,8 @@ function fileRow(f, onSelect) {
         text: "Open", onclick: () => launch("open", f, f.slicer) }));
     }
     acts.append(el("button", { type: "button", class: "btn sm", title: "Show in Explorer", text: "Folder", onclick: () => launch("folder", f) }));
-  } else {
-    acts.append(el("button", { type: "button", class: "btn sm", title: "Copy path", text: "Copy path", onclick: () => copyPath(f) }));
+  } else if (!onSelect) {                    // in a model's own popup there's one button for all its files, above them
+    acts.append(el("button", { type: "button", class: "btn sm copy-folder", text: "Copy folder path", onclick: () => copyFolder(f) }));
   }
   if (canQueue() && f.status !== "missing" && ["3mf", "stl", "obj"].includes(f.ext)) {
     acts.append(el("button", { type: "button", class: "btn sm", title: "Add to PrintQueue", text: "+ Queue", onclick: () => toQueue(f) }));
@@ -727,7 +731,7 @@ async function showFile(id) {
   if (canQueue() && f.status !== "missing" && ["3mf", "stl", "obj"].includes(f.ext)) {
     acts.prepend(el("button", { type: "button", class: "btn", text: "Add to PrintQueue", onclick: () => toQueue(f) }));
   }
-  acts.append(el("button", { type: "button", class: "btn", text: "Copy path", onclick: () => copyPath(f) }));
+  acts.append(el("button", { type: "button", class: "btn copy-folder", text: "Copy folder path", onclick: () => copyFolder(f) }));
   acts.append(el("a", { class: "btn", href: `api/files/${f.id}/download`, download: f.name, text: "Download" }));
 
   const body = [];
@@ -1175,7 +1179,7 @@ function dupeCard(g, files) {
       k === 0 ? el("span", { class: "keep", text: "Suggested keep" }) : null,
       LS.helper && myPath(x.pc_folder) ? el("button", { type: "button", class: "btn sm", text: "Folder",
         onclick: () => { window.location.href = helperLink("folder", myPath(x.pc_folder)); } }) : null,
-      el("button", { type: "button", class: "btn sm ghost", text: "Copy path", onclick: () => copyText(myPath(x.pc_folder) || x.folder) }))));
+      el("button", { type: "button", class: "btn sm ghost", text: "Copy folder path", onclick: () => copyText(myPath(x.pc_folder) || x.folder, "Folder path copied") }))));
   } else if (g.reason === "moved") {
     const was = files[g.missing], now = files[g.now];
     body = el("p", { class: "dupe-moved" }, el("b", { text: was.name }), " was in ", el("span", { class: "mono", text: myPath(was.pc_folder) || was.folder }),
