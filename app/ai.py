@@ -143,6 +143,18 @@ def init_schema(db: Database) -> None:
 _MARKUP = re.compile(r"\s*(</[a-z_]+>|<parameter\b|<invoke\b).*", re.S | re.I)
 
 
+# the holidays the prompt names, and the ways the AI writes them
+HOLIDAYS = {"Halloween": r"halloween", "Christmas": r"christmas|xmas", "Easter": r"easter", "Valentine's Day": r"valentine.*",
+            "St Patrick's Day": r"(st\.?|saint) patrick.*", "Thanksgiving": r"thanksgiving.*", "4th of July": r"(4th|fourth) of july|independence day",
+            "Mother's Day": r"mother.?s.? day", "Father's Day": r"father.?s.? day"}
+_HOLIDAY = {k: re.compile(rf"(?:{v})", re.I) for k, v in HOLIDAYS.items()}
+
+
+def is_holiday(tag: str, name: str = "") -> bool:
+    """Is this tag that holiday (or any, without a name)?"""
+    return any(p.fullmatch(tag) for k, p in _HOLIDAY.items() if not name or k == name)
+
+
 def plain(text) -> str:
     """Now and then a reply runs on into its own markup (by Vunk</creator> <parameter name=...): only what's before it."""
     return _MARKUP.sub("", str(text or "")).strip()
@@ -255,7 +267,7 @@ def captions_for(db: Database, images: set[str], model: str) -> dict[str, dict]:
             if better:
                 out[r["image"]] = {"description": plain(r["description"]), "tags": json.loads(r["tags"] or "[]"),
                                    "extra": {k: plain(v) if isinstance(v, str) else v for k, v in json.loads(r["extra"] or "{}").items()},
-                                   "model": r["model"], "prompt_ver": r["prompt_ver"]}
+                                   "model": r["model"], "prompt_ver": r["prompt_ver"], "at": r["created"]}
     return out
 
 
@@ -292,7 +304,7 @@ def tags_for_rows(db: Database, rows) -> dict[int, dict]:
         out[r["id"]] = {"description": cap["description"] if cap else None, "tags": apply_edits(ai_tags, ed),
                         **(cap["extra"] if cap else {}),
                         "mine": [t for t, a in ed.items() if a == "add"],
-                        "model": cap["model"] if cap else None,
+                        "model": cap["model"] if cap else None, "at": cap["at"] if cap else None,
                         "model_name": MODEL_BY_ID.get(cap["model"], {}).get("name", cap["model"]) if cap else None}
     return out
 
@@ -317,7 +329,7 @@ def group_tags(per_file: dict[int, dict], file_ids: list[int], first_id: int | N
         if h.get("category"):
             cats[h["category"]] = cats.get(h["category"], 0) + 1
     return {"description": lead.get("description"), "tags": tags,
-            "mine": sorted({t for h in have for t in h["mine"]}),
+            "mine": sorted({t for h in have for t in h["mine"]}), "holidays": [t for t in tags if is_holiday(t)],
             "title": lead.get("title") or "",
             "category": max(cats, key=lambda c: (cats[c], c == lead.get("category"))) if cats else None,
             "creator": next((h["creator"] for h in [lead, *have] if h.get("creator")), ""),
@@ -326,6 +338,7 @@ def group_tags(per_file: dict[int, dict], file_ids: list[int], first_id: int | N
             "part_of": lead.get("part_of") or next((h["part_of"] for h in have if h.get("part_of")), ""),
             "unclear": all(h.get("unclear") for h in have if "unclear" in h) and any("unclear" in h for h in have),
             "mature": any(h.get("mature") for h in have),
+            "at": max((h["at"] for h in have if h.get("at")), default=None),      # when its newest tags were written
             "model": lead.get("model"), "model_name": lead.get("model_name")}
 
 

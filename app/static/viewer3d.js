@@ -129,6 +129,7 @@ export function create(box) {
         throw new Error(msg);
       }
       const data = parse(await r.arrayBuffer());
+      if (signal?.aborted) throw new DOMException("another model was opened", "AbortError");
       show(data);
       return data.header;
     },
@@ -139,6 +140,6 @@ export function create(box) {
     },
     start() { if (!running) { running = true; resize(); loop(); } },
     stop() { running = false; cancelAnimationFrame(raf); },
-    clear() { clear(); draw(); },
+    clear() { clear(); last = null; draw(); },
   };
 }

@@ -281,3 +281,50 @@ def test_a_new_prompt_is_only_paid_for_when_asked(client, library):
         assert s["pending"] == 0 == s["redo"]
     finally:
         ai.PROMPT_VER = old
+
+
+def test_what_was_just_tagged_comes_first(client, library):
+    setup(client, library)
+    client.put("/api/settings", json={"ai_api_key": "sk-ant-test-0000000"})
+    assert client.get("/api/browse", params={"sort": "tagged"}).json()["total_groups"] == 0
+    run(client, body={"limit": 2})
+    some = client.get("/api/browse", params={"sort": "tagged"}).json()
+    every = client.get("/api/browse").json()["total_groups"]
+    assert 1 <= some["total_groups"] < every                                # only what it did, not the whole library
+    run(client)
+    at = [g["ai"]["at"] for g in client.get("/api/browse", params={"sort": "tagged"}).json()["groups"]]
+    assert len(at) > some["total_groups"] and at == sorted(at, reverse=True)
+
+
+def test_by_designer_and_by_holiday(client, library):
+    from app.search import designer_key
+    setup(client, library)
+    db = client.app.app.state.db if hasattr(client.app, "app") else client.app.state.db
+    pics = [r["thumb"] for r in db.query("SELECT DISTINCT thumb FROM files WHERE thumb IS NOT NULL ORDER BY id")]
+    made = [("Stephen Wolf", ["ghost", "halloween"]), ("StephenWolf", ["heart", "valentines day"]), ("stephen_wolf", ["egg"]), ("Vunk", ["santa", "xmas"]), ("", ["box"])]
+    import json
+    for pic, (who, tags) in zip(pics, made):
+        db.execute("INSERT INTO ai_captions(image, model, prompt_ver, description, tags, extra, created) VALUES(?, ?, 3, 'x', ?, ?, 1)",
+                   (pic, ai.MODELS[0]["id"], json.dumps(tags), json.dumps({"creator": who})))
+    db.execute("UPDATE files SET designer=NULL")
+
+    def n(**kw):
+        return client.get("/api/browse", params=kw).json()["total_groups"]
+    got = client.get("/api/designers").json()
+    assert [d["key"] for d in got["designers"]] == ["stephenwolf", "vunk"] and got["unknown"] >= 1
+    assert got["unknown"] + sum(d["n"] for d in got["designers"]) == n()                     # everybody is somewhere, once
+    for d in got["designers"]:
+        assert n(designer=d["key"]) == d["n"]
+    assert n(designer="?") == got["unknown"] and n(designer="nobody") == 0
+    assert client.get("/api/search", params={"q": ".3mf", "designer": "vunk"}).json()["total_groups"] <= n(designer="vunk")
+    each = {h: n(kind=f"holiday:{h}") for h in ai.HOLIDAYS}
+    assert each["Halloween"] >= 1 and each["Valentine's Day"] >= 1 and each["Christmas"] >= 1 and each["Easter"] == 0
+    assert n(kind="holiday:") == sum(each.values())
+    assert designer_key("Stephen Wolf") == "stephenwolf" and designer_key("日本") == "日本" and designer_key("!!!") == "!!!"
+
+
+def test_ways_to_write_a_holiday():
+    for tag, name in (("valentine's day", "Valentine's Day"), ("valentines", "Valentine's Day"), ("saint patrick's day", "St Patrick's Day"), ("st. patricks day", "St Patrick's Day"),
+                      ("fourth of july", "4th of July"), ("mothers day", "Mother's Day"), ("mother\u2019s day", "Mother's Day")):
+        assert ai.is_holiday(tag, name) and ai.is_holiday(tag), tag
+    assert not ai.is_holiday("father's day", "Mother's Day") and not ai.is_holiday("ghost") and not ai.is_holiday("halloween town")

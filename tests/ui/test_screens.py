@@ -442,3 +442,53 @@ def test_pictures_in_the_list_can_be_seen(screen, w, h):
     pic.click()
     s.frame.locator("dialog[open] img").first.wait_for()
     assert s.errors == []
+
+
+def test_filter_by_designer_and_holiday(screen):
+    s = screen(1440, 900, True, "models", shell=True).open()
+    f = s.frame
+    f.wait_for_selector("#designer option:nth-child(2)", state="attached")
+    who = f.locator("#designer option").all_inner_texts()
+    assert who[0] == "All designers" and who[1].startswith("Unknown (")
+    f.evaluate("document.querySelector('#summary').textContent = ''")
+    f.select_option("#designer", "?")
+    s.page.wait_for_timeout(700)
+    assert f.inner_text("#summary").split()[0] == who[1].split("(")[1].rstrip(")")
+    assert "Any holiday" in f.inner_text("#kind") or "Any holiday" in f.locator("#kind option").all_inner_texts()
+    f.select_option("#designer", "")
+    f.select_option("#kind", "holiday:Easter")
+    s.page.wait_for_timeout(700)
+    assert "No models match" in f.inner_text("#emptyTitle") and s.errors == []
+
+
+def test_3d_never_shows_the_last_model(screen):
+    """Another model's 3D view stayed on screen while the next one was being prepared (2026-12-31)."""
+    s = screen(1440, 900, True, "models").open()
+    f = s.frame
+    f.evaluate("localStorage.setItem('pl.view3d', '1')")
+    cards = f.locator('.card[data-kind="3mf"] .card-link')
+    draws = """() => { const c = document.querySelector('.v3d-canvas canvas'); if (!c) return -1;
+      const o = document.createElement('canvas'); o.width = 60; o.height = 60; const x = o.getContext('2d');
+      return new Promise((done) => requestAnimationFrame(() => { x.drawImage(c, 0, 0, 60, 60); const d = x.getImageData(0, 0, 60, 60).data; let n = 0;
+        for (let i = 3; i < d.length; i += 4) if (d[i] > 60) n++; done(n); })); }"""
+    cards.nth(0).click()
+    f.wait_for_selector(".v3d-status", state="hidden", timeout=30000)
+    s.page.wait_for_timeout(600)
+    assert f.evaluate(draws) > 20
+    f.click("#modelDlg [data-close]")
+    s.page.route("**/mesh*", lambda r: None)                            # the next one never arrives
+    cards.nth(1).click()
+    f.wait_for_selector(".v3d-status:not([hidden])")
+    assert f.evaluate(draws) == 0
+    s.page.unroute_all(behavior="ignoreErrors")
+    f.evaluate("localStorage.removeItem('pl.view3d')")
+
+
+def test_a_link_to_a_model_works_when_the_library_is_open_already(screen, apps):
+    """PrintFloor's search opens a model in it: #/model/12?q=owl."""
+    from .conftest import _api
+    s = screen(1440, 900, True, "models", shell=True).open()
+    to = _api(apps["pl"], "GET", "/api/find?q=dragon")["items"][0]["to"]
+    s.page.evaluate("(to) => pfShell.open('library', to)", to)
+    s.frame.wait_for_selector("#modelDlg[open]", timeout=5000)
+    assert "ragon" in s.frame.inner_text("#modelTitle") and s.errors == []

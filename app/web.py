@@ -25,7 +25,7 @@ from .scanner import AutoScan, Scanner
 
 
 from .scanner import store_thumb as scanner_store_thumb
-from .search import Vocabulary, browse, file_dict, search
+from .search import Vocabulary, browse, designers, file_dict, search
 from . import tree
 from .speed import Compress, VersionedStatic, versioned_page
 
@@ -139,10 +139,10 @@ def create_app(cfg: Config | None = None) -> FastAPI:
 
     # ---- search / browse --------------------------------------------------------------------------------
     @app.get("/api/search")
-    def api_search(q: str = "", family: str | None = None, ext: str | None = None, kind: str | None = None,
+    def api_search(q: str = "", family: str | None = None, ext: str | None = None, kind: str | None = None, designer: str = "",
                    under: str = "", sort: str = "match", missing: bool = False, offset: int = Query(0, ge=0), limit: int = Query(60, ge=1, le=200)):
         res = search(db, vocab, q, include_missing=missing, family=family or None, ext=ext or None,
-                     kind=kind or None, under=under or None, sort=sort, offset=offset, limit=limit)
+                     kind=kind or None, under=under or None, designer=designer or None, sort=sort, offset=offset, limit=limit)
         res["groups"] = decorate(res["groups"])
         return res
 
@@ -169,12 +169,16 @@ def create_app(cfg: Config | None = None) -> FastAPI:
                            "to": f"#/model/{g['files'][0]['id']}?{urlencode({'q': q[:100]})}"} for g in groups]}
 
     @app.get("/api/browse")
-    def api_browse(sort: str = "newest", family: str | None = None, ext: str | None = None, kind: str | None = None,
+    def api_browse(sort: str = "newest", family: str | None = None, ext: str | None = None, kind: str | None = None, designer: str = "",
                    under: str = "", offset: int = Query(0, ge=0), limit: int = Query(60, ge=1, le=200)):
         res = browse(db, sort=sort, family=family or None, ext=ext or None, kind=kind or None,
-                     under=under or None, offset=offset, limit=limit)
+                     under=under or None, designer=designer or None, offset=offset, limit=limit)
         res["groups"] = decorate(res["groups"])
         return res
+
+    @app.get("/api/designers")
+    def api_designers():
+        return designers(db)
 
     @app.get("/api/tree")
     def api_tree(path: str = ""):
@@ -429,7 +433,7 @@ def create_app(cfg: Config | None = None) -> FastAPI:
         s["ai_key_hint"] = ("…" + key[-4:]) if len(key) > 8 else ("set" if key else "")
         s["ai_key_from_env"] = bool(tagger.env_key)
         defaults = {k: v for k, v in DEFAULT_SETTINGS.items() if k != "ai_api_key"}
-        return {**s, "ai_models": ai.MODELS, "ai_categories": ai.CATEGORIES, "path_maps": [{"pc": m.pc, "server": m.server} for m in cfg.path_maps],
+        return {**s, "ai_models": ai.MODELS, "ai_categories": ai.CATEGORIES, "ai_holidays": list(ai.HOLIDAYS), "path_maps": [{"pc": m.pc, "server": m.server} for m in cfg.path_maps],
                 "defaults": defaults,
                 "scan_roots_pc": [cfg.to_pc(r) for r in s["scan_roots"]]}
 

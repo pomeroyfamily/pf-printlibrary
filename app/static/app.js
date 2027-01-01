@@ -230,6 +230,9 @@ function displayTitle(g) {
   return g.ai && g.ai.title && real.length < 2 ? g.ai.title : t;
 }
 const byDate = () => !!$("q").value.trim() && ["new", "old"].includes($("qsort").value);   // then the card says its date
+// "Just tagged by AI": the card says when, and shows the tags, to judge them at a glance
+const justTagged = () => !$("q").value.trim() && VIEW === "models" && $("sort").value === "tagged";
+const fmtWhen = (t) => new Date(t * 1000).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 function card(g) {
   const kind = g.files.some((f) => f.ext === "3mf") ? "3mf" : "other";
   const a = g.ai || {};
@@ -245,6 +248,8 @@ function card(g) {
       el("p", { class: "where", title: folderText(g), text: folderText(g) }),
       g.families.length ? el("div", { class: "chips" }, g.families.map((f) => famBadge(f))) : null,
       el("p", { class: "count", text: [fileCount(g), ...(byDate() ? dateText(g.newest) : [])].join(" · ") }),
+      justTagged() && a.at ? el("div", { class: "tagged" }, el("p", {}, "Holiday: ", el("b", { text: a.holidays.join(", ") || "none" })),
+        el("p", { text: `Tags: ${a.tags.filter((t) => !a.holidays.includes(t)).join(", ")}` }), el("p", { text: `Tagged ${fmtWhen(a.at)}` })) : null,
       g.matched && g.matched.length ? el("p", { class: "matched", title: "Found through its tags" },
         "matched: ", el("i", { text: g.matched.join(", ") })) : null));
   return c;
@@ -392,7 +397,7 @@ async function viewer3d() {
   const mod = await import(`./viewer3d.js?v=${encodeURIComponent(document.documentElement.dataset.v || "")}`);
   const box = el("div", { class: "v3d-canvas" });
   V3 = { box, api: mod.create(box) };
-  $("modelDlg").addEventListener("close", () => V3.api.stop());
+  $("modelDlg").addEventListener("close", () => { V3.api.stop(); V3.api.clear(); });
   return V3;
 }
 const fmtTime = (s) => { const h = Math.floor(s / 3600), m = Math.round((s % 3600) / 60); return h ? `${h}h ${m}m` : `${m}m`; };
@@ -417,6 +422,7 @@ function make3dPanel() {
   wrap.addEventListener("keydown", (e) => { if (e.key === "Escape" && wrap.classList.contains("full")) { e.stopPropagation(); e.preventDefault(); wrap.classList.remove("full"); } });
   const say = (text, bad = false) => { status.hidden = !text; status.textContent = text || ""; status.classList.toggle("bad", bad); };
   async function load(f, plate, mem = null) {
+    if (V3 && (f !== file || mem !== member)) V3.api.clear();      // the viewer is shared: never the last model while this one loads
     file = f; member = mem;
     if (ctl) ctl.abort();
     ctl = new AbortController();
@@ -640,20 +646,20 @@ async function runSearch() {
   const q = $("q").value.trim();
   if (!q) everywhere = false;
   const all = !q && inside && !!scope(), under = q || all ? scope() : "";
-  const family = $("family").value, ext = $("ext").value, sort = $("sort").value, kind = $("kind").value, qsort = $("qsort").value;
-  const key = JSON.stringify([q, family, ext, sort, qsort, kind, under]);
+  const family = $("family").value, ext = $("ext").value, sort = $("sort").value, kind = $("kind").value, designer = $("designer").value, qsort = $("qsort").value;
+  const key = JSON.stringify([q, family, ext, sort, qsort, kind, designer, under]);
   lastQuery = key;
-  const on = [family, ext, kind].filter(Boolean).length;
+  const on = [family, ext, kind, designer].filter(Boolean).length;
   $("moreDot").hidden = !on;
   $("phMore").setAttribute("aria-label", on ? `View and filter (${on} filter${on === 1 ? "" : "s"} on)` : "View and filter");
   if (!q && VIEW !== "models" && !all) { refresh(); return; }
   $("order").hidden = true;
   $("sort").hidden = !!q; $("qsort").hidden = !q;   // search results have their own order
   $("results").hidden = false; $("tree").hidden = true; $("dupes").hidden = true; $("crumbs").hidden = !under;
-  for (const id of ["family", "ext", "kind"]) $(id).hidden = false;
+  for (const id of ["family", "ext", "kind", "designer"]) $(id).hidden = false;
   urlState();
-  const url = q ? `api/search?${new URLSearchParams({ q, family, ext, kind, under, sort: qsort })}`
-                : `api/browse?${new URLSearchParams({ sort, family, ext, kind, under })}`;
+  const url = q ? `api/search?${new URLSearchParams({ q, family, ext, kind, designer, under, sort: qsort })}`
+                : `api/browse?${new URLSearchParams({ sort, family, ext, kind, designer, under })}`;
   try {
     const r = await api(`${url}&offset=0&limit=${PAGE}`);
     if (under && $("crumbs").dataset.path !== under) drawCrumbs(await api(`api/tree?${new URLSearchParams({ path: under })}`));
@@ -664,9 +670,12 @@ async function runSearch() {
     if (q) {
       $("emptyTitle").textContent = under ? `Nothing in ${scopeName()} matches “${q}”` : `Nothing matches “${q}”`;
       $("emptyText").textContent = "Try part of a word, or check the printer and type filters.";
-    } else if (family || ext || kind) {
+    } else if (sort === "tagged" && !(family || ext || kind || designer)) {
+      $("emptyTitle").textContent = "Nothing tagged yet";
+      $("emptyText").textContent = "Settings, AI tags, Tag 50.";
+    } else if (family || ext || kind || designer) {
       $("emptyTitle").textContent = "No models match these filters";
-      $("emptyText").textContent = "Try All printers / All types / All kinds.";
+      $("emptyText").textContent = "Try All printers / All types / All kinds / All designers.";
     } else {
       $("emptyTitle").textContent = "Nothing cataloged yet";
       $("emptyText").textContent = EMPTY_HOW;
@@ -678,8 +687,26 @@ async function runSearch() {
   } catch (e) { toast(e.message); }
 }
 
+// Settings > AI tags > See what it tagged. Inside PrintFloor the settings are a page of their own, so it opens the app: #/tagged
+function seeTagged() {
+  if (SET) {
+    // PrintFloor's own function, called by PrintFloor: this page is gone as soon as its settings close, and what it still had to do with it
+    try { window.top.setTimeout(window.top.pfShell.open, 0, location.pathname.split("/")[1], "#/tagged"); } catch (_) { /* not inside PrintFloor */ }
+    return;
+  }
+  document.querySelectorAll("dialog[open]").forEach((d) => d.close());
+  for (const id of ["q", "family", "ext", "kind", "designer"]) $(id).value = "";
+  $("sort").value = "tagged";
+  setView("models");
+}
 // PrintFloor's search sends you to one model: #/model/12?q=owl
 async function modelFromLink() {
+  if (location.hash === "#/tagged") {
+    history.replaceState(null, "", location.pathname + location.search);
+    window.dispatchEvent(new HashChangeEvent("hashchange"));
+    seeTagged();
+    return;
+  }
   const m = /^#\/model\/(\d+)(?:\?(.*))?$/.exec(location.hash);
   if (!m) return;
   const q = new URLSearchParams(m[2] || "").get("q") || "";
@@ -834,6 +861,7 @@ async function refreshAi() {
   $("aiInfo").replaceChildren(...parts);
   for (const id of ["aiRun50", "aiRunAll"]) $(id).disabled = !a.key_set || !!p.running;
   $("aiStop").disabled = !p.running;
+  $("aiSee").disabled = !a.tagged && !a.redo;
   const base = name($("aiModel").value || a.model);
   $("aiCmpBase").textContent = base; $("aiCmpBase2").textContent = base;
   const canCmp = a.key_set && !p.running && a.tagged > 0 && ($("aiModel").value || a.model) === a.model;
@@ -998,6 +1026,7 @@ function openFolder(path) {
   setView("folders", { path });
 }
 window.addEventListener("popstate", () => {
+  if (location.hash.startsWith("#/")) return;                  // a link into the app, not Back: modelFromLink reads it
   const sp = new URLSearchParams(location.search);
   $("q").value = sp.get("q") || "";
   folderPath = sp.get("path") || ""; inside = sp.get("all") === "1";
@@ -1005,7 +1034,7 @@ window.addEventListener("popstate", () => {
 });
 function refresh() {
   const models = VIEW === "models" || !!$("q").value.trim() || (inside && !!scope());
-  for (const id of ["family", "ext", "kind"]) $(id).hidden = !models;
+  for (const id of ["family", "ext", "kind", "designer"]) $(id).hidden = !models;
   $("sort").hidden = !models || !!$("q").value.trim();
   $("qsort").hidden = !$("q").value.trim();
   searchHint();
@@ -1229,7 +1258,18 @@ function fillKinds() {
     el("option", { value: "part", text: "Parts of a model" }),
     el("option", { value: "unclear", text: "Unclear to the AI" }),
     el("option", { value: "untagged", text: "Not tagged yet" }),
-    el("option", { value: "mature", text: "Marked mature" }));
+    el("option", { value: "mature", text: "Marked mature" }),
+    el("optgroup", { label: "Holidays" }, el("option", { value: "holiday:", text: "Any holiday" }),
+      (SETTINGS.ai_holidays || []).map((h) => el("option", { value: `holiday:${h}`, text: h }))));
+}
+// Everybody whose models are here, A to Z, with how many; the ones nobody knows are under Unknown
+async function fillDesigners() {
+  let r;
+  try { r = await api("api/designers"); } catch (_) { return; }
+  const d = $("designer"), keep = d.value, n = (x) => x.toLocaleString();
+  d.replaceChildren(el("option", { value: "", text: "All designers" }), el("option", { value: "?", text: `Unknown (${n(r.unknown)})` }),
+    ...r.designers.map((x) => el("option", { value: x.key, text: `${x.name} (${n(x.n)})` })));
+  d.value = [...d.options].some((o) => o.value === keep) ? keep : "";
 }
 function syncTypeFilter() {
   const other = !!(SETTINGS && SETTINGS.show_other_files);
@@ -1253,13 +1293,14 @@ function init() {
     b.setAttribute("aria-pressed", String(b.dataset.view === VIEW));
     b.addEventListener("click", () => setView(b.dataset.view, { path: b.dataset.view === "folders" ? folderPath : null }));
   }
-  const more = pfMore($("phMore"), [$("viewSeg"), $("family"), $("ext"), $("kind"), $("sort"), $("qsort"), $("order"), $("statusBtn")], { title: "View and filter" });
+  const more = pfMore($("phMore"), [$("viewSeg"), $("family"), $("ext"), $("kind"), $("designer"), $("sort"), $("qsort"), $("order"), $("statusBtn")], { title: "View and filter" });
   $("viewSeg").addEventListener("click", (e) => { if (e.target.closest("button")) more.close(); });
   $("searchForm").addEventListener("submit", (e) => { e.preventDefault(); runSearch(); });
   $("q").addEventListener("input", () => { clearTimeout(debounce); debounce = setTimeout(runSearch, 250); });
   $("family").addEventListener("change", runSearch);
   $("ext").addEventListener("change", runSearch);
   $("kind").addEventListener("change", runSearch);
+  $("designer").addEventListener("change", runSearch);
   $("sort").addEventListener("change", runSearch);
   try { $("qsort").value = localStorage.getItem("pl.qsort") || "match"; } catch { /* private mode */ }
   if (!$("qsort").value) $("qsort").value = "match";
@@ -1302,6 +1343,7 @@ function init() {
   $("scanStop").addEventListener("click", async () => { await api("api/scan/stop", { method: "POST" }); toast("Stopping…"); });
   $("aiRun50").addEventListener("click", () => aiRun(50));
   $("aiRunAll").addEventListener("click", () => aiRun(null));
+  $("aiSee").addEventListener("click", seeTagged);
   $("aiStop").addEventListener("click", async () => { await api("api/ai/stop", { method: "POST" }); aiSay("Stopping…"); });
   $("aiTest").addEventListener("click", async () => {
     if (!(await saveSettings())) return;
@@ -1320,7 +1362,7 @@ function init() {
   $("aiCmpShow").addEventListener("click", showCompare);
 
   for (const fam of ["Bambu", "Elegoo", "Snapmaker", "Flashforge", "Anycubic"]) $("family").append(el("option", { value: fam, text: fam }));
-  api("api/settings").then((s) => { SETTINGS = s; fillKinds(); syncTypeFilter(); refresh(); }).catch((e) => toast(e.message));
+  api("api/settings").then((s) => { SETTINGS = s; fillKinds(); syncTypeFilter(); refresh(); fillDesigners(); }).catch((e) => toast(e.message));
   window.addEventListener("hashchange", modelFromLink);
   modelFromLink();
   refreshStatus();
